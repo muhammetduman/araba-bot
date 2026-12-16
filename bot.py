@@ -579,13 +579,17 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
 
 # ---------------------------------------------------------------- ana dongu
 
-def kaynaklar(ayar):
+def kaynaklar(ayar, db):
     """(ad, id oneki, arama fonksiyonu, detay fonksiyonu) listesi."""
     liste = []
     for bolge in ayar.get("craigslist_bolgeleri", []):
         liste.append((f"craigslist {bolge}", "cl-", lambda b=bolge: craigslist_ara(b, ayar), craigslist_detay))
     if ayar.get("offerup_aktif", True):
         liste.append(("offerup", "ou-", lambda: offerup_ara(ayar), offerup_detay))
+    if ayar.get("eposta_aktif") and ayar.get("eposta_adres"):
+        import eposta
+        # e-postadaki bilgi yeterli, ilan sayfasini acmiyoruz (Facebook giris istiyor)
+        liste.append(("e-posta", "em-", lambda: eposta.eposta_ara(ayar, db, log), None))
     return liste
 
 
@@ -608,10 +612,10 @@ def durum_raporu(ayar, db):
 
 def bir_tur(ayar, db, ilk_tur):
     yeni = gonderilen = 0
-    for ad, onek, ara, detay in kaynaklar(ayar):
+    for ad, onek, ara, detay in kaynaklar(ayar, db):
         try:
             ilanlar = ara()
-        except requests.RequestException as e:
+        except Exception as e:   # bir kaynak hata verirse digerleri yine taransin
             log(f"{ad}: arama hatasi: {e}")
             continue
         log(f"{ad}: {len(ilanlar)} ilan bulundu")
@@ -644,8 +648,9 @@ def bir_tur(ayar, db, ilk_tur):
 
             detay_okunamadi = False
             try:
-                detay(ilan)
-                time.sleep(2)   # siteyi yormamak icin
+                if detay:
+                    detay(ilan)
+                    time.sleep(2)   # siteyi yormamak icin
             except requests.RequestException as e:
                 log(f"detay alinamadi: {ilan['link']} ({e})")
                 ilan.setdefault("aciklama", "")

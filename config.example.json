@@ -101,5 +101,8 @@
   "foto_galeri_ele": true,
   "claude_model": "claude-opus-5-5",
   "anthropic_api_key": "",
-  "durum_raporu_saat": 6
+  "durum_raporu_saat": 6,
+  "eposta_aktif": false,
+  "eposta_adres": "",
+  "eposta_uygulama_sifresi": ""
 }

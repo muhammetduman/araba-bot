@@ -29,5 +29,13 @@ for alan, soru in sorular:
 if str(ayar.get("anthropic_api_key", "")).strip():
     ayar["foto_kontrol_aktif"] = True
 
+if input("Gmail'den ilan e-postalarini (Facebook, AutoTempest, Cars.com) okuyayim mi? (e/h) [h]: ").strip().lower() in ("e", "evet", "y"):
+    adres = input("Gmail adresi: ").strip()
+    sifre = input("Gmail uygulama sifresi (16 harf, bosluklu olabilir): ").strip().replace(" ", "")
+    if adres and len(sifre) == 16:
+        ayar.update(eposta_aktif=True, eposta_adres=adres, eposta_uygulama_sifresi=sifre)
+    else:
+        print("  Adres ya da sifre eksik/yanlis gorunuyor, e-posta kismi atlandi.")
+
 dosya.write_text(json.dumps(ayar, ensure_ascii=False, indent=2), encoding="utf-8")
 print("config.json kaydedildi.")
