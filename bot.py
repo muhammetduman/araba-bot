@@ -424,6 +424,11 @@ def degerlendir(ilan, ayar, db):
     if modeller and not any(m in metin for m in modeller):
         return False, "aranan model degil", [], []
 
+    # bayiler fiyati genelde 95/98/99 ile bitirir (4995, 2998, 3999). Sahibinden satan cogu kisi yuvarlak yazar.
+    if ayar.get("dealer_fiyat_ele", True) and ilan["fiyat"] and ilan["fiyat"] >= 1000 \
+            and ilan["fiyat"] % 100 in (95, 98, 99):
+        return False, f"bayi tipi fiyat ({ilan['fiyat']})", [], []
+
     kotu = kelime_var_mi(metin, ayar["elenecek_kelimeler"], olumsuzu_say=False)
     if kotu:
         return False, "elenen kelime: " + ", ".join(kotu), [], []

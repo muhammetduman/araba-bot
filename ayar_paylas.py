@@ -19,7 +19,7 @@ PAYLASILAN = [
     "min_fiyat", "max_fiyat", "min_yil", "max_mil", "sadece_sahibinden",
     "aranan_modeller", "elenecek_kelimeler", "sari_bayrak_kelimeler", "artı_kelimeler",
     "curbstoner_kelimeler", "kural_min_puan", "ai_min_puan", "hedef_net_kar", "tamir_tamponu",
-    "offerup_sehir", "offerup_yaricap_mil", "offerup_aktif", "_tara",
+    "offerup_sehir", "offerup_yaricap_mil", "offerup_aktif", "dealer_fiyat_ele", "_tara",
 ]
 
 

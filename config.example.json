@@ -112,5 +112,6 @@
   "ai_min_puan": 6,
   "hedef_net_kar": 1000,
   "tamir_tamponu": 300,
-  "kural_min_puan": 5
+  "kural_min_puan": 5,
+  "dealer_fiyat_ele": true
 }
