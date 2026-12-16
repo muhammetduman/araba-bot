@@ -33,6 +33,9 @@ TARAYICI = {
 }
 
 DENEME_SINIRI = 10   # --hepsi ile denemede en fazla kac ilan gonderilsin
+TUR_GONDERIM_SINIRI = 10   # bir kaynaktan tek turda en fazla kac mesaj (filtre degisince telefon bombalanmasin)
+DETAY_BEKLEME_DK = 30      # site ilan sayfasini engellerse bu kadar dakika ilan sayfasi acma
+DETAY_ENGEL = {}           # kaynak adi -> engelin bitecegi zaman
 
 TELEFON_DESENI = re.compile(r"\(?\b(\d{3})\)?[\s.\-]*(\d{3})[\s.\-]*(\d{4})\b")
 
@@ -641,6 +644,7 @@ def bir_tur(ayar, db, ilk_tur):
         # bu kaynak ilk kez taraniyorsa mevcut ilanlari sessizce kaydet (yeni eklenen site telefonu bombalamasin)
         kaynak_ilk = ilk_tur or db.execute(
             "SELECT COUNT(*) FROM ilanlar WHERE id LIKE ?", (onek + "%",)).fetchone()[0] == 0
+        kaynak_gonderilen = kaynak_atlanan = 0
         if kaynak_ilk and not ilk_tur and "--hepsi" not in sys.argv:
             log(f"{ad}: ilk kez taraniyor, mevcut ilanlar kaydediliyor, sonraki turdan itibaren yeniler gelecek")
 
@@ -656,6 +660,10 @@ def bir_tur(ayar, db, ilk_tur):
                     ("--hepsi" in sys.argv and gonderilen >= DENEME_SINIRI):
                 ilan_kaydet(db, ilan, False, "ilk tur - eski ilan")
                 continue
+            if kaynak_gonderilen >= TUR_GONDERIM_SINIRI:
+                ilan_kaydet(db, ilan, False, "tur siniri asildi")
+                kaynak_atlanan += 1
+                continue
 
             # once ucuz kontrol (fiyat, yil, mil, baslik) - gecmezse ilan sayfasini hic acma
             on_gecti, on_sebep, _, _ = degerlendir(ilan, ayar, db)
@@ -665,6 +673,10 @@ def bir_tur(ayar, db, ilk_tur):
                 continue
 
             detay_okunamadi = False
+            if detay and time.time() < DETAY_ENGEL.get(ad, 0):
+                detay = None   # site engelledi, bir sure ilan sayfalarini acmiyoruz
+                detay_okunamadi = True
+                ilan.setdefault("aciklama", "")
             try:
                 if detay:
                     detay(ilan)
@@ -673,6 +685,11 @@ def bir_tur(ayar, db, ilk_tur):
                 log(f"detay alinamadi: {ilan['link']} ({e})")
                 ilan.setdefault("aciklama", "")
                 detay_okunamadi = True
+                kod = getattr(getattr(e, "response", None), "status_code", None)
+                if kod in (403, 429):
+                    DETAY_ENGEL[ad] = time.time() + DETAY_BEKLEME_DK * 60
+                    log(f"{ad}: ilan sayfalari engellendi ({kod}), {DETAY_BEKLEME_DK} dakika sadece arama sonuclari kullanilacak")
+                time.sleep(2)
 
             if ilan.get("kaldirilmis"):
                 ilan_kaydet(db, ilan, False, "ilan kaldirilmis")
@@ -696,8 +713,12 @@ def bir_tur(ayar, db, ilk_tur):
             if gonder:
                 telegram_gonder(ayar, mesaj_hazirla(ilan, artilar, uyarilar))
                 gonderilen += 1
+                kaynak_gonderilen += 1
             else:
                 log(f"  elendi: {ilan['baslik'][:50]} -> {sebep}")
+        if kaynak_atlanan:
+            telegram_gonder(ayar, f"ℹ️ {ad}: bu turda cok fazla yeni ilan vardi, {TUR_GONDERIM_SINIRI} tanesini "
+                                  f"gonderdim, {kaynak_atlanan} tanesini atladim (genelde filtre degisince olur).")
         db.commit()
         time.sleep(3)
     log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi gonderildi")
