@@ -456,7 +456,8 @@ class Isleyici(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(veri)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # "no-referrer" tarayicinin Origin basligini "null" yapiyor, giris reddediliyordu
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in basliklar:
             self.send_header(k, v)
@@ -523,6 +524,8 @@ class Isleyici(BaseHTTPRequestHandler):
         # baska bir sitenin tarayicin uzerinden ayar degistirmesini engelle
         koken = self.headers.get("Origin")
         if koken and koken not in self.izinli_koken:
+            if yol == "/giris":
+                return self._giris_sayfasi(403, "Giris reddedildi. Telegram'da bota <b>/panel</b> yazip yeni linkle tekrar dene.")
             return self._gonder(403, json.dumps({"ok": False, "hatalar": ["izin yok"]}))
         if yol == "/giris" and self.uzak:
             uzunluk = min(int(self.headers.get("Content-Length", 0) or 0), 2000)
