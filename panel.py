@@ -47,7 +47,7 @@ ALANLAR = {
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
     "ai_aktif": bool, "ai_min_puan": int, "kural_min_puan": int, "hedef_net_kar": int, "tamir_tamponu": int,
-    "foto_kontrol_sayisi": int, "claude_model": str,
+    "foto_kontrol_sayisi": int, "claude_model": str, "ai_saglayici": str, "gemini_model": str,
 }
 
 VARSAYILAN = {
@@ -58,6 +58,7 @@ VARSAYILAN = {
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
     "foto_kontrol_sayisi": 4, "claude_model": "claude-opus-5-5", "durum_raporu_saat": 6,
+    "ai_saglayici": "gemini", "gemini_model": "gemini-3.6-flash",
 }
 
 _kilit = threading.Lock()
@@ -107,6 +108,11 @@ def gelen_ayari_uygula(gelen):
         ayar["anthropic_api_key"] = anahtar
     if gelen.get("anthropic_api_key_sil"):
         ayar["anthropic_api_key"] = ""
+    g_anahtar = str(gelen.get("gemini_api_key", "")).strip()
+    if g_anahtar:
+        ayar["gemini_api_key"] = g_anahtar
+    if ayar.get("ai_saglayici") not in ("gemini", "claude"):
+        hatalar.append("Yapay zeka saglayicisi gemini ya da claude olmali")
     # merkez zip degistiyse yerini bul (bolgeler, OfferUp ve eBay buna gore ayarlanir)
     zip_kodu = str(ayar.get("merkez_zip", "")).strip()
     if not zip_kodu:
@@ -137,6 +143,7 @@ def disari_ver(ayar):
     """Tarayiciya gidecek ayarlar: token, sifreler ve API anahtari gizli."""
     d = {k: ayar.get(k) for k in ALANLAR}
     d["api_key_var"] = bool(str(ayar.get("anthropic_api_key", "")).strip())
+    d["gemini_key_var"] = bool(str(ayar.get("gemini_api_key", "")).strip())
     d["eposta_ayarli"] = bool(str(ayar.get("eposta_uygulama_sifresi", "")).strip())
     d["ebay_ayarli"] = bool(str(ayar.get("ebay_app_id", "")).strip())
     import konum
@@ -369,17 +376,23 @@ SAYFA = r"""<!DOCTYPE html>
 
 <section class="kart genis">
   <h2><span class="ikon">🤖</span>Yapay zeka</h2>
-  <p class="aciklama">Ilani ve fotograflari Claude okusun, sadece begendiklerini gondersin. API kredisi ister.</p>
+  <p class="aciklama">Ilani ve fotograflari yapay zeka okusun, sadece begendiklerini gondersin. Google Gemini ucretsiz. Ucretsiz kota dolarsa bot kendi puanlamasina gecer.</p>
   <label class="satir" style="border-top:0"><span class="metin"><b>Yapay zeka degerlendirmesi</b><small id="api_durum"></small></span><span class="anahtar"><input type="checkbox" id="ai_aktif"><i></i></span></label>
+  <div class="ciplar blok" id="saglayici">
+    <span class="cip" data-s="gemini">Google Gemini (ucretsiz)</span><span class="cip" data-s="claude">Claude (ucretli)</span>
+  </div>
+  <div class="blok" id="gemini_kutu"><label class="baslik" for="gemini_api_key">Gemini API anahtari</label><input type="password" id="gemini_api_key" autocomplete="off">
+    <p class="not">aistudio.google.com/apikey adresinden ucretsiz alinir.</p></div>
+  <div class="blok" id="claude_kutu"><label class="baslik" for="anthropic_api_key">Anthropic API anahtari</label><input type="password" id="anthropic_api_key" autocomplete="off"></div>
   <details><summary>Ayrintilar</summary>
     <div class="izgara blok">
       <div><label class="baslik">En az puan</label><input type="number" inputmode="numeric" id="ai_min_puan" min="1" max="10"></div>
       <div><label class="baslik">Hedef net kar ($)</label><input type="number" inputmode="numeric" id="hedef_net_kar"></div>
       <div><label class="baslik">Tamir tamponu ($)</label><input type="number" inputmode="numeric" id="tamir_tamponu"></div>
       <div><label class="baslik">Fotograf sayisi</label><input type="number" inputmode="numeric" id="foto_kontrol_sayisi" min="1" max="8"></div>
-      <div><label class="baslik">Model</label><input type="text" id="claude_model"></div>
+      <div><label class="baslik">Gemini modeli</label><input type="text" id="gemini_model"></div>
+      <div><label class="baslik">Claude modeli</label><input type="text" id="claude_model"></div>
     </div>
-    <div class="blok"><label class="baslik">Anthropic API anahtari</label><input type="password" id="anthropic_api_key" autocomplete="off"></div>
   </details>
 </section>
 </main>
@@ -421,7 +434,8 @@ const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mer
 const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil"];
 const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
-const YAZI = ["claude_model","merkez_zip"];
+const YAZI = ["claude_model","gemini_model","merkez_zip"];
+let saglayici = "gemini";
 const $ = id => document.getElementById(id);
 const kucuk = s => s.toLowerCase();
 const kacis = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -498,6 +512,16 @@ function bolgeCiz() {
 $("merkez_yaricap_mil").oninput = () => { bolgeCiz(); degisti(); };
 $("otomatik_bolge").addEventListener("change", bolgeCiz);
 
+// ---- yapay zeka saglayicisi
+function saglayiciCiz() {
+  document.querySelectorAll("#saglayici .cip").forEach(c => c.classList.toggle("on", c.dataset.s === saglayici));
+  $("gemini_kutu").hidden = saglayici !== "gemini"; $("claude_kutu").hidden = saglayici !== "claude";
+  const var_ = (window._anahtarlar || {})[saglayici];
+  $("api_durum").textContent = var_ ? (saglayici === "gemini" ? "Gemini anahtari kayitli" : "Claude anahtari kayitli")
+                                    : "Anahtar yok, acsan da bot kendi puanlamasini kullanir";
+}
+document.querySelectorAll("#saglayici .cip").forEach(c => c.onclick = () => { saglayici = c.dataset.s; saglayiciCiz(); degisti(); });
+
 // ---- yukle / kaydet
 function topla() {
   const g = {};
@@ -508,6 +532,8 @@ function topla() {
   g.aranan_modeller = secim;
   g.craigslist_bolgeleri = bolgeSecim;
   g.anthropic_api_key = $("anthropic_api_key").value;
+  g.gemini_api_key = $("gemini_api_key").value;
+  g.ai_saglayici = saglayici;
   return g;
 }
 function degisti() {
@@ -534,9 +560,12 @@ async function yukle() {
   yer.textContent = a.merkez_ad ? "📍 " + a.merkez_ad : "Kaydedince sehir burada gorunur";
   yer.className = "yer" + (a.merkez_ad ? "" : " bos");
   bolgeCiz();
-  $("anthropic_api_key").value = "";
+  $("anthropic_api_key").value = ""; $("gemini_api_key").value = "";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
-  $("api_durum").textContent = a.api_key_var ? "API anahtari kayitli" : "API anahtari yok, acsan da calismaz";
+  $("gemini_api_key").placeholder = a.gemini_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "AIza...";
+  saglayici = a.ai_saglayici || "gemini";
+  window._anahtarlar = {gemini: a.gemini_key_var, claude: a.api_key_var};
+  saglayiciCiz();
   if (!a.eposta_ayarli) $("eposta_not").textContent = "Gmail sifresi girilmemis, calismaz";
   if (!a.ebay_ayarli) $("ebay_not").textContent = "eBay anahtari girilmemis, calismaz";
   $("cikis").hidden = !a.uzak;

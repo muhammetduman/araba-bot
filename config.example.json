@@ -113,5 +113,8 @@
   "hedef_net_kar": 1000,
   "tamir_tamponu": 300,
   "kural_min_puan": 5,
-  "dealer_fiyat_ele": true
+  "dealer_fiyat_ele": true,
+  "ai_saglayici": "gemini",
+  "gemini_api_key": "",
+  "gemini_model": "gemini-3.6-flash"
 }

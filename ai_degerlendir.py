@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Yapay zeka degerlendirmesi: kelime filtresini gecen ilani Claude okur
+Yapay zeka degerlendirmesi: kelime filtresini gecen ilani Google Gemini (ucretsiz) ya da Claude okur
 (baslik, aciklama, ozellikler, satici bilgisi ve fotograflar), flip icin degerli mi karar verir.
 Sadece "gonder" dedikleri Telegram'a gider.
 """
 import base64
 import json
+import time
 
 import requests
 
@@ -81,29 +82,7 @@ def aktif_mi(ayar):
     return bool(ayar.get("ai_aktif", ayar.get("foto_kontrol_aktif")))
 
 
-def degerlendir(ilan, ayar, uyarilar, log):
-    """Claude'un kararini sozluk olarak dondurur, yapilamazsa None (o zaman ilan kelime filtresine gore gider)."""
-    if not aktif_mi(ayar):
-        return None
-    anahtar = str(ayar.get("anthropic_api_key", "")).strip()
-    if not anahtar:
-        _bir_kere(log, "anahtar", "yapay zeka degerlendirmesi acik ama API anahtari yok, atlaniyor")
-        return None
-    try:
-        import anthropic
-    except ImportError:
-        _bir_kere(log, "paket", "yapay zeka icin 'anthropic' paketi kurulu degil: pip install anthropic")
-        return None
-
-    fotolar = []
-    for url in ilan.get("fotolar", [])[: max(0, int(ayar.get("foto_kontrol_sayisi", 4)))]:
-        try:
-            blok = foto_indir(url)
-            if blok:
-                fotolar.append(blok)
-        except requests.RequestException as e:
-            log(f"  foto indirilemedi: {url[:80]} ({e})")
-
+def _bilgi_metni(ilan, uyarilar, foto_sayisi):
     bilgi = {
         "kaynak": ilan.get("kaynak"),
         "baslik": ilan.get("baslik"),
@@ -114,10 +93,139 @@ def degerlendir(ilan, ayar, uyarilar, log):
         "satici": ilan.get("satici"),
         "aciklama": (ilan.get("aciklama") or "")[:4000] or "(aciklama okunamadi)",
         "bot_uyarilari": uyarilar,
-        "foto_sayisi": len(fotolar),
+        "foto_sayisi": foto_sayisi,
     }
-    metin = ("Listing:\n" + json.dumps(bilgi, ensure_ascii=False, indent=1)
-             + "\n\nShould the buyer look at this car?")
+    return ("Listing:\n" + json.dumps(bilgi, ensure_ascii=False, indent=1)
+            + "\n\nShould the buyer look at this car?")
+
+
+def _fotolari_al(ilan, ayar, log):
+    fotolar = []
+    for url in ilan.get("fotolar", [])[: max(0, int(ayar.get("foto_kontrol_sayisi", 4)))]:
+        try:
+            blok = foto_indir(url)
+            if blok:
+                fotolar.append(blok)
+        except requests.RequestException as e:
+            log(f"  foto indirilemedi: {url[:80]} ({e})")
+    return fotolar
+
+
+# ---------------------------------------------------------------- Google Gemini (ucretsiz katman)
+
+GEMINI_MODELLERI = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]
+_gemini_bekle = [0.0]   # kota dolunca bu zamana kadar Gemini'ye hic sorma
+
+
+_son_istek = [0.0]
+
+
+def _gemini_istek(model, govde, anahtar):
+    """Ucretsiz katmanin dakikalik sinirina takilmamak icin istekleri araliklar,
+    kisa bir bekleme isterse bekleyip bir kez daha dener."""
+    import re
+    for deneme in range(2):
+        bekle = _son_istek[0] + 7 - time.time()   # dakikada en fazla ~8 istek
+        if bekle > 0:
+            time.sleep(bekle)
+        _son_istek[0] = time.time()
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                          headers={"x-goog-api-key": anahtar, "Content-Type": "application/json"},
+                          json=govde, timeout=120)
+        m = re.search(r'"retryDelay":\s*"(\d+)', r.text) if r.status_code == 429 else None
+        if deneme == 0 and m and int(m.group(1)) <= 90:
+            time.sleep(int(m.group(1)) + 1)
+            continue
+        return r
+    return r
+
+
+def _gemini_sema(o):
+    """Gemini'nin kabul etmeyebilecegi alanlari semadan cikar."""
+    if isinstance(o, dict):
+        return {k: _gemini_sema(v) for k, v in o.items() if k != "additionalProperties"}
+    if isinstance(o, list):
+        return [_gemini_sema(v) for v in o]
+    return o
+
+
+def gemini_degerlendir(ilan, ayar, uyarilar, log):
+    anahtar = str(ayar.get("gemini_api_key", "")).strip()
+    if not anahtar:
+        _bir_kere(log, "gemini_anahtar", "yapay zeka acik ama Gemini API anahtari yok, ucretsiz puanlama kullaniliyor")
+        return None
+    if time.time() < _gemini_bekle[0]:
+        return None   # kota dolu, ucretsiz kural puani devrede
+
+    fotolar = _fotolari_al(ilan, ayar, log)
+    parcalar = [{"inline_data": {"mime_type": f["source"]["media_type"], "data": f["source"]["data"]}}
+                for f in fotolar]
+    parcalar.append({"text": _bilgi_metni(ilan, uyarilar, len(fotolar))})
+    govde = {
+        "system_instruction": {"parts": [{"text": SISTEM.format(kar=ayar.get("hedef_net_kar", 1000),
+                                                                tampon=ayar.get("tamir_tamponu", 300))}]},
+        "contents": [{"role": "user", "parts": parcalar}],
+        "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": _gemini_sema(SEMA)},
+    }
+    secilen = str(ayar.get("gemini_model", "")).strip()
+    modeller = ([secilen] if secilen else []) + [m for m in GEMINI_MODELLERI if m != secilen]
+    for model in modeller:
+        try:
+            r = _gemini_istek(model, govde, anahtar)
+        except requests.RequestException as e:
+            log(f"  Gemini'ye ulasilamadi ({e})")
+            return None
+        if r.status_code == 404:
+            continue   # bu model yok ya da kapatilmis, siradakini dene
+        if r.status_code == 429:
+            log(f"  Gemini ucretsiz kotasi doldu ({model}), 1 saat ucretsiz puanlama kullanilacak")
+            _gemini_bekle[0] = time.time() + 3600
+            return None
+        if r.status_code in (400, 401, 403) and "API_KEY" in r.text.upper().replace(" ", "_"):
+            _bir_kere(log, "gemini_yetki", "Gemini API anahtari gecersiz, panelden kontrol et")
+            return None
+        if not r.ok:
+            log(f"  Gemini hatasi {r.status_code} ({model}): {r.text[:200]}")
+            return None
+        try:
+            aday = r.json()["candidates"][0]
+            yazi = "".join(p.get("text", "") for p in aday["content"]["parts"])
+            sonuc = json.loads(yazi)
+            sonuc["puan"] = int(sonuc["puan"])
+            if sonuc["karar"] not in ("gonder", "ele") or not sonuc.get("gerekce"):
+                raise ValueError
+        except (KeyError, IndexError, ValueError, TypeError):
+            log(f"  Gemini cevabi okunamadi ({model})")
+            return None
+        for k, v in (("tahmini_satis_fiyati", 0), ("tahmini_tamir_maliyeti", 0), ("tahmini_net_kar", 0),
+                     ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
+                     ("galeri_isareti_fotoda", False), ("saticiya_sorular", [])):
+            sonuc.setdefault(k, v)
+        sonuc["foto_sayisi"] = len(fotolar)
+        sonuc["model"] = model
+        return sonuc
+    _bir_kere(log, "gemini_model", "Gemini modellerinden hicbiri bulunamadi, panelden model adini kontrol et")
+    return None
+
+
+def degerlendir(ilan, ayar, uyarilar, log):
+    """Yapay zekanin kararini sozluk olarak dondurur, yapilamazsa None (o zaman ucretsiz kural puani kullanilir)."""
+    if not aktif_mi(ayar):
+        return None
+    if ayar.get("ai_saglayici", "gemini") == "gemini":
+        return gemini_degerlendir(ilan, ayar, uyarilar, log)
+    anahtar = str(ayar.get("anthropic_api_key", "")).strip()
+    if not anahtar:
+        _bir_kere(log, "anahtar", "yapay zeka degerlendirmesi acik ama API anahtari yok, atlaniyor")
+        return None
+    try:
+        import anthropic
+    except ImportError:
+        _bir_kere(log, "paket", "yapay zeka icin 'anthropic' paketi kurulu degil: pip install anthropic")
+        return None
+
+    fotolar = _fotolari_al(ilan, ayar, log)
+    metin = _bilgi_metni(ilan, uyarilar, len(fotolar))
 
     client = anthropic.Anthropic(api_key=anahtar)
     model = ayar.get("claude_model") or "claude-opus-5-5"
@@ -163,9 +271,15 @@ def degerlendir(ilan, ayar, uyarilar, log):
 
 def mesaj_ekleri(sonuc):
     """Telegram mesajina eklenecek satirlar."""
+    ilk = [f"🤖 Puan {sonuc['puan']}/10"]
+    if sonuc.get("tahmini_satis_fiyati"):
+        ilk.append(f"tahmini satis ${sonuc['tahmini_satis_fiyati']:,}")
+    if sonuc.get("tahmini_tamir_maliyeti"):
+        ilk.append(f"tamir ${sonuc['tahmini_tamir_maliyeti']:,}")
+    if sonuc.get("tahmini_net_kar"):
+        ilk.append(f"net kar ~${sonuc['tahmini_net_kar']:,}")
     satirlar = [
-        f"🤖 Puan {sonuc['puan']}/10 · tahmini satis ${sonuc['tahmini_satis_fiyati']:,} · "
-        f"tamir ${sonuc['tahmini_tamir_maliyeti']:,} · net kar ~${sonuc['tahmini_net_kar']:,}",
+        " · ".join(ilk),
         f"🔧 Motor/sanziman riski: {sonuc['motor_sanziman_riski']} · satici: {sonuc['satici_tipi']}"
         + (f" · {sonuc['foto_sayisi']} foto incelendi" if sonuc.get("foto_sayisi") else ""),
         f"💬 {sonuc['gerekce']}",

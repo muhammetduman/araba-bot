@@ -70,7 +70,8 @@ def _ozet(a):
             f"📊 En az puan: {a.get('kural_min_puan', 5)}/10\n"
             f"🤖 Yapay zeka: {'acik' if a.get('ai_aktif', a.get('foto_kontrol_aktif')) else 'kapali'}, "
             f"en az {a.get('ai_min_puan', 6)}/10, hedef kar ${a.get('hedef_net_kar', 1000):,}"
-            f"{'' if str(a.get('anthropic_api_key', '')).strip() else ' (API anahtari yok)'}\n"
+            f" ({'Gemini' if a.get('ai_saglayici', 'gemini') == 'gemini' else 'Claude'}"
+            f"{'' if str(a.get('gemini_api_key' if a.get('ai_saglayici', 'gemini') == 'gemini' else 'anthropic_api_key', '')).strip() else ', anahtar yok'})\n"
             f"Elenen kelime sayisi: {len(a.get('elenecek_kelimeler', []))}  (/liste ele)")
 
 
