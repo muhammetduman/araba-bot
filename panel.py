@@ -279,11 +279,11 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
     db = sqlite3.connect(VERITABANI, timeout=30)
     try:
         if ilan_id:
-            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama FROM ilanlar WHERE id=?",
+            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum FROM ilanlar WHERE id=?",
                            (ilan_id,)).fetchone()
         else:
             temiz = (link or "").split("?")[0].rstrip("/")
-            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama FROM ilanlar "
+            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum FROM ilanlar "
                            "WHERE link=? OR link LIKE ? ORDER BY son_gorulme DESC LIMIT 1",
                            (temiz, "%" + temiz.rsplit("/", 1)[-1])).fetchone()
         if not r:
@@ -294,8 +294,8 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             ilk_satir = aciklama.strip().splitlines()[0][:120] if (aciklama or "").strip() else link
             fiyat_m = re.search(r"\$\s?([\d,]{3,7})", aciklama)
             r = (None, "elle", ilk_satir, int(fiyat_m.group(1).replace(",", "")) if fiyat_m else None,
-                 "", link, None, None, "")
-        id_, kaynak, baslik, fiyat, konum, link_, mil, foto, eski_aciklama = r
+                 "", link, None, None, "", "")
+        id_, kaynak, baslik, fiyat, konum, link_, mil, foto, eski_aciklama, eski_yorum = r
         aciklama = (aciklama or "").strip()[:6000]
         if not aciklama and eski_aciklama and eski_aciklama.strip(" |"):
             aciklama = eski_aciklama.split(" || ")[0]
@@ -303,18 +303,30 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
                 "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else []}
         uyarilar = [] if aciklama else ["aciklama verilmedi, sadece baslik/fiyat/mil/fotografa gore"]
         ayar = oku()
+        # botun bu ilan icin daha once verdigi uyarilar (curbstoner, ayni telefon, bayi fiyati...) Gemini'ye de gitsin
+        for satir in (eski_yorum or "").splitlines():
+            if satir.startswith("⚠️") and "aciklama" not in satir and "Kural:" not in satir:
+                uyarilar.append(satir.lstrip("⚠️ ").strip())
+        metin = f"{baslik} {aciklama}".lower()
+        curb = [k for k in ayar.get("curbstoner_kelimeler", [])
+                if re.search(r"(?<![a-z])" + re.escape(k.lower()) + r"(?![a-z])", metin)]
+        if curb:
+            uyarilar.append("curbstoner suphesi (kelime): " + ", ".join(curb))
+        if fiyat and fiyat >= 1000 and fiyat % 100 in (95, 98, 99) and ayar.get("dealer_fiyat_ele", True):
+            uyarilar.append(f"bayi tipi fiyat ({fiyat})")
+        uyarilar = list(dict.fromkeys(uyarilar))
         ayar["ai_aktif"] = True
         satirlar, notlar = [], []
         if link_ile and aciklama:
             link_ile = False   # aciklama zaten elimizde (Craigslist gibi): linke gerek yok, dogrudan puanlat
         if link_ile:
             # kullanici bu ilan icin 'Puanla'ya bastı: linki Gemini kendi okuyucusuyla acar (tek istek)
-            ai, sebep = ai_degerlendir.gemini_link_ile(ilan, ayar, lambda m: notlar.append(m.strip()))
+            ai, sebep = ai_degerlendir.gemini_link_ile(ilan, ayar, lambda m: notlar.append(m.strip()), uyarilar)
             if not ai:
                 raise Okunamadi("Gemini ilan sayfasini okuyamadi. Aciklamayi kopyalayip asagiya yapistir."
                                 if sebep == "okunamadi" else sebep)
             aciklama = (ai.get("aciklama") or "").strip()[:6000]
-            uyarilar = []
+            uyarilar = [u for u in uyarilar if not u.startswith("aciklama verilmedi")]
             satir_on = ["🔗 Gemini ilan sayfasini okudu"]
         else:
             ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, lambda m: notlar.append(m.strip()))

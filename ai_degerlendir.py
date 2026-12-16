@@ -24,6 +24,10 @@ The buyer:
   (slipping, hard shifts, knocking, overheating, head gasket, burning oil, check engine for misfire
   or transmission codes) makes the car a pass.
 - Wants to avoid curbstoners (people flipping cars while posing as private owners) and dealers.
+  This is a HARD rule: if the seller looks like a dealer or a curbstoner (dealer photos, several cars
+  for sale, "just bought it", "selling for a friend", title not in seller's name, the bot's own warnings
+  in bot_uyarilari say so), karar must be "ele" and puan at most 3, however good the car looks.
+- Take the bot's own warnings (bot_uyarilari) seriously; do not score above the bot without a clear reason.
 - Needs at least {kar} dollars net profit after purchase price, repairs, travel and fees,
   plus a {tampon} dollar buffer for surprises.
 
@@ -230,7 +234,7 @@ def gemini_degerlendir(ilan, ayar, uyarilar, log):
         except (KeyError, IndexError, ValueError, TypeError):
             log(f"  Gemini cevabi okunamadi ({model})")
             return None
-        sonuc = _duzelt(sonuc)
+        sonuc = kurallari_uygula(_duzelt(sonuc), uyarilar)
         sonuc["foto_sayisi"] = len(fotolar)
         sonuc["model"] = model
         return sonuc
@@ -295,6 +299,7 @@ def degerlendir(ilan, ayar, uyarilar, log):
     except json.JSONDecodeError:
         log("  yapay zeka cevabi okunamadi")
         return None
+    sonuc = kurallari_uygula(sonuc, uyarilar)
     sonuc["foto_sayisi"] = len(fotolar)
     return sonuc
 
@@ -344,6 +349,23 @@ def _duzelt(sonuc):
     return sonuc
 
 
+def kurallari_uygula(sonuc, uyarilar):
+    """Modelin kararina kesin kurallari uygular: bayi/curbstoner ise puan en fazla 3, karar 'ele'."""
+    metin = " ".join(uyarilar or []).lower()
+    sebep = None
+    if sonuc.get("satici_tipi") == "bayi" or sonuc.get("galeri_isareti_fotoda"):
+        sebep = "bayi/galeri isareti"
+    elif sonuc.get("satici_tipi") == "curbstoner_suphesi":
+        sebep = "curbstoner suphesi"
+    elif "curbstoner" in metin or "bayi" in metin or "galeri" in metin:
+        sebep = "botun uyarisi: " + next(u for u in uyarilar if any(k in u.lower() for k in ("curbstoner", "bayi", "galeri")))
+    if sebep and (sonuc.get("puan", 0) > 3 or sonuc.get("karar") != "ele"):
+        sonuc["puan"] = min(int(sonuc.get("puan", 3)), 3)
+        sonuc["karar"] = "ele"
+        sonuc["gerekce"] = f"Kural: {sebep}, puan en fazla 3. " + str(sonuc.get("gerekce", ""))
+    return sonuc
+
+
 def _metinden_json(yazi):
     """Model cevabindaki JSON'u ayiklar (```json ... ``` icinde de olabilir)."""
     yazi = yazi.strip()
@@ -362,13 +384,14 @@ def _url_durumlari(aday):
     return [str(m.get("urlRetrievalStatus") or m.get("url_retrieval_status") or "") for m in liste]
 
 
-def gemini_link_ile(ilan, ayar, log):
+def gemini_link_ile(ilan, ayar, log, uyarilar=None):
     """Kullanici panelde 'Puanla'ya basinca: ilan linkini Gemini'nin kendi URL okuma araciyla okutur.
     (sonuc, None) ya da (None, sebep) dondurur. Sayfa okunamazsa sebep 'okunamadi' olur."""
     anahtar = str(ayar.get("gemini_api_key", "")).strip()
     if not anahtar:
         return None, "Gemini API anahtari yok (panelde Yapay zeka bolumunden gir)"
     bilinen = {k: ilan.get(k) for k in ("baslik", "fiyat", "mil", "konum", "kaynak")}
+    bilinen["bot_uyarilari"] = uyarilar or []
     istem = (f"Open and read this used-car listing page: {ilan['link']}\n"
              f"What the search results already showed: {json.dumps(bilinen, ensure_ascii=False)}\n\n"
              "Evaluate it as described. Reply with ONLY a JSON object with these keys: "
@@ -412,5 +435,5 @@ def gemini_link_ile(ilan, ayar, log):
                      ("galeri_isareti_fotoda", False), ("saticiya_sorular", []), ("gerekce", "")):
             sonuc.setdefault(k, v)
         sonuc["model"] = model
-        return sonuc, None
+        return kurallari_uygula(sonuc, uyarilar), None
     return None, "Gemini modeli bulunamadi"
