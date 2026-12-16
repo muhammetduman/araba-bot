@@ -7,8 +7,10 @@ KLASOR="$(pwd)"
 
 sudo apt-get update -y
 sudo apt-get install -y python3 python3-venv
+echo; echo ">>> Python kutuphaneleri kuruluyor (1-3 dakika surebilir, bekle)..."
 python3 -m venv .venv
-.venv/bin/pip install -q -r requirements.txt
+.venv/bin/pip install --progress-bar off -r requirements.txt
+echo ">>> Kutuphaneler tamam."
 
 if [ ! -f config.json ] || grep -q BURAYA config.json; then
   echo
