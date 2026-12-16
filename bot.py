@@ -406,9 +406,9 @@ def degerlendir(ilan, ayar, db):
     """(gonder_mi, elenme_sebebi, artilar, uyarilar) dondurur."""
     metin = " ".join([ilan["baslik"], ilan.get("aciklama", ""), ilan.get("ozellikler", "")]).lower()
 
-    if ilan["fiyat"] is None:
+    if ilan["fiyat"] is None and not ilan.get("fiyat_yok_olabilir"):
         return False, "fiyat yok", [], []
-    if not (ayar["min_fiyat"] <= ilan["fiyat"] <= ayar["max_fiyat"]):
+    if ilan["fiyat"] is not None and not (ayar["min_fiyat"] <= ilan["fiyat"] <= ayar["max_fiyat"]):
         return False, f"fiyat aralik disi ({ilan['fiyat']})", [], []
 
     yil = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", ilan["baslik"])
@@ -473,7 +473,7 @@ def telegram_gonder(ayar, mesaj):
 def mesaj_hazirla(ilan, artilar, uyarilar):
     satirlar = [
         f"🚗 {ilan['baslik']}",
-        f"💵 ${ilan['fiyat']:,}   📍 {ilan['konum'] or '-'}   ({ilan['kaynak']})",
+        f"💵 {'$' + format(ilan['fiyat'], ',') if ilan['fiyat'] is not None else 'fiyat yazmiyor (ihale olabilir)'}   📍 {ilan['konum'] or '-'}   ({ilan['kaynak']})",
     ]
     if ilan.get("mil"):
         satirlar.append(f"🛣️ {ilan['mil']:,} mil")
@@ -515,6 +515,12 @@ def kaynaklar(ayar, db):
     if ayar.get("ebay_aktif", True) and ayar.get("ebay_app_id") and ayar.get("ebay_cert_id"):
         import ebay
         liste.append(("ebay", "eb-", lambda: ebay.ebay_ara(ayar), None))
+    if not PC_OFFERUP:
+        import sayfa_izle
+        for sy in sayfa_izle.sayfalar(ayar):
+            if ayar.get(sy.get("grup", "sayfa") + "_aktif", True):
+                liste.append((sy["ad"].lower(), "pg-",
+                              lambda sy=sy: sayfa_izle.sayfa_ilanlari(sy["ad"], sy["url"]), None))
     if ayar.get("eposta_aktif") and ayar.get("eposta_adres"):
         import eposta
         # e-postadaki bilgi yeterli, ilan sayfasini acmiyoruz (Facebook giris istiyor)

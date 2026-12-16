@@ -44,6 +44,9 @@ YARDIM = """Komutlar:
 /tara - beklemeden hemen tarar
 /craigslist dur  veya  /craigslist basla
 /offerup dur  veya  /offerup basla (OfferUp bilgisayarinda calisir)
+/unclehenrys dur|basla
+/ihale dur|basla - GovDeals, Public Surplus, Municibid
+/kredibirligi dur|basla - Coast CCU, Acadia FCU
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /ebay ac|kapat - eBay Motors aramasi
 /durum - bot calisiyor mu
@@ -105,13 +108,14 @@ def komutu_isle(metin, durum_fn):
             TARA_SAYACI[0] += 1
             TARA.set()
             return "🔎 Taramaya basliyorum, yeni uygun ilan olursa birazdan gelir."
-        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai", "/craigslist") \
+        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai", "/craigslist", "/unclehenrys", "/ihale", "/kredibirligi") \
                 and len(arg) == 1 and arg[0].lower() in ACIK + KAPALI:
             alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden", "/craigslist": "craigslist_aktif",
-                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif"}[komut]
+                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif",
+                    "/unclehenrys": "unclehenrys_aktif", "/ihale": "ihale_aktif", "/kredibirligi": "kredibirligi_aktif"}[komut]
             acik = arg[0].lower() in ACIK
             cevap = _kaydet({alan: acik})
-            if komut in ("/craigslist", "/offerup") and cevap.startswith("✅"):
+            if komut in ("/craigslist", "/offerup", "/unclehenrys", "/ihale", "/kredibirligi") and cevap.startswith("✅"):
                 cevap = f"{'▶️' if acik else '⏸️'} {komut[1:].capitalize()} {'basladi' if acik else 'durdu'}. " \
                         "Bir sonraki turda gecerli (hemen icin /tara)."
             return cevap
