@@ -20,6 +20,7 @@ PAYLASILAN = [
     "aranan_modeller", "elenecek_kelimeler", "sari_bayrak_kelimeler", "artı_kelimeler",
     "curbstoner_kelimeler", "kural_min_puan", "ai_min_puan", "hedef_net_kar", "tamir_tamponu",
     "offerup_sehir", "offerup_yaricap_mil", "offerup_aktif", "dealer_fiyat_ele", "_tara",
+    "merkez_zip", "merkez_lat", "merkez_lon", "merkez_ad", "merkez_slug", "merkez_yaricap_mil", "otomatik_bolge", "offerup_sehir_yedek",
 ]
 
 

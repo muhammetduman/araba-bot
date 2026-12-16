@@ -54,6 +54,9 @@ def ayarlari_oku():
         # filtreler sunucudan gelir (Telegram komutlari burada da gecerli olsun)
         import ayar_paylas
         ayar = ayar_paylas.sunucudan_al(ayar, log)
+    import konum
+    ayar = konum.uygula(ayar)   # merkez zip + yaricap -> bolgeler, OfferUp sehri, eBay
+    if PC_OFFERUP:
         # ev bilgisayarinda sadece OfferUp'a bakar; gerisini sunucu yapiyor
         ayar.update(craigslist_bolgeleri=[], eposta_aktif=False, ebay_aktif=False)
     return ayar
@@ -167,6 +170,9 @@ def craigslist_ara(bolge, ayar):
     }
     if ayar.get("sadece_temiz_title"):
         params["auto_title_status"] = 1
+    if ayar.get("craigslist_posta"):   # sadece merkeze yaricap icindeki ilanlar
+        params["postal"] = ayar["craigslist_posta"]
+        params["search_distance"] = ayar.get("craigslist_mesafe", 200)
     yol = "cto" if ayar.get("sadece_sahibinden") else "cta"   # cto = sahibinden
     url = f"https://{bolge}.craigslist.org/search/{yol}"
 
@@ -283,6 +289,12 @@ def offerup_ara(ayar):
         params["SELLER_TYPE"] = "C2C"
     url = f"https://offerup.com/c/cars-and-trucks/in/{sehir}"
     cevap = requests.get(url, params=params, headers=TARAYICI, timeout=30)
+    yedek = ayar.get("offerup_sehir_yedek")
+    if cevap.status_code == 404 and yedek and yedek != sehir:
+        # kucuk kasabalarin OfferUp sayfasi olmayabilir, eski sehirle dene
+        log(f"offerup: '{sehir}' sayfasi yok, '{yedek}' ile deniyorum")
+        cevap = requests.get(f"https://offerup.com/c/cars-and-trucks/in/{yedek}", params=params,
+                             headers=TARAYICI, timeout=30)
     log(f"offerup: HTTP {cevap.status_code}, sayfa {len(cevap.text)} karakter")
     cevap.raise_for_status()
 

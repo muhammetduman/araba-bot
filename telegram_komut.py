@@ -28,6 +28,7 @@ LISTELER = {
 YARDIM = """Komutlar:
 /ayarlar - su anki ayarlari gosterir
 /fiyat 1000 4000 - fiyat araligi
+/merkez 04101 200 - merkez zip kodu ve yaricap (mil)
 /yil 2005 - en eski model yili
 /mil 180000 - en fazla mil
 /aralik 5 - kac dakikada bir baksin
@@ -59,7 +60,8 @@ def _ozet(a):
     return (f"💵 Fiyat: ${a['min_fiyat']:,} - ${a['max_fiyat']:,}\n"
             f"📅 En eski yil: {a['min_yil']}   🛣️ En fazla mil: {a['max_mil']:,}\n"
             f"⏱️ {a['kontrol_araligi_dakika']} dakikada bir\n"
-            f"📍 Craigslist: {', '.join(a.get('craigslist_bolgeleri', [])) or '-'}\n"
+            f"📍 Merkez: {(a.get('merkez_ad') or '-')} {a.get('merkez_zip', '')}, {a.get('merkez_yaricap_mil', 200)} mil\n"
+            f"Craigslist bolgeleri: {', '.join(a.get('craigslist_bolgeleri', [])) or '-'}\n"
             f"Craigslist: {'acik' if a.get('craigslist_aktif', True) else 'durduruldu'}\n"
             f"OfferUp: {'acik' if a.get('offerup_aktif', True) else 'durduruldu'} "
             f"({a.get('offerup_sehir')}, {a.get('offerup_yaricap_mil')} mil)\n"
@@ -91,7 +93,8 @@ def komutu_isle(metin, durum_fn):
         if komut in ("/start", "/yardim", "/help"):
             return YARDIM
         if komut == "/ayarlar":
-            return _ozet(a)
+            import konum
+            return _ozet(konum.uygula(dict(a)))
         if komut == "/durum":
             return durum_fn()
         if komut == "/fiyat" and len(arg) == 2:
@@ -106,6 +109,18 @@ def komutu_isle(metin, durum_fn):
             return _kaydet({"hedef_net_kar": arg[0]})
         if komut == "/aralik" and len(arg) == 1:
             return _kaydet({"kontrol_araligi_dakika": arg[0]})
+        if komut == "/merkez" and 1 <= len(arg) <= 2:
+            degisiklik = {"merkez_zip": arg[0]}
+            if len(arg) == 2:
+                degisiklik["merkez_yaricap_mil"] = arg[1]
+            cevap = _kaydet(degisiklik)
+            if cevap.startswith("✅"):
+                import konum
+                yeni = konum.uygula(panel.oku())
+                cevap = (f"📍 Merkez: {yeni.get('merkez_ad')} ({yeni.get('merkez_zip')}), "
+                         f"{yeni.get('merkez_yaricap_mil')} mil\nCraigslist bolgeleri: "
+                         f"{', '.join(yeni.get('craigslist_bolgeleri', [])) or '-'}\n" + cevap)
+            return cevap
         if komut == "/panel":
             if arg and arg[0].lower() in ("kapat", "cikis"):
                 panel.tum_oturumlari_kapat()

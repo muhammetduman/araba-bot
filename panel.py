@@ -39,6 +39,7 @@ ALANLAR = {
     "kontrol_araligi_dakika": int, "durum_raporu_saat": int,
     "sadece_sahibinden": bool, "sadece_temiz_title": bool, "dealer_fiyat_ele": bool,
     "craigslist_bolgeleri": list,
+    "merkez_zip": str, "merkez_yaricap_mil": int, "otomatik_bolge": bool,
     "craigslist_aktif": bool, "offerup_aktif": bool, "offerup_sehir": str, "offerup_yaricap_mil": int,
     "unclehenrys_aktif": bool, "ihale_aktif": bool, "kredibirligi_aktif": bool,
     "eposta_aktif": bool, "ebay_aktif": bool,
@@ -53,6 +54,7 @@ VARSAYILAN = {
     "craigslist_aktif": True, "offerup_aktif": True, "offerup_sehir": "portland-me", "offerup_yaricap_mil": 200,
     "unclehenrys_aktif": False, "ihale_aktif": False, "kredibirligi_aktif": False,
     "eposta_aktif": False, "ebay_aktif": False, "dealer_fiyat_ele": True,
+    "merkez_zip": "", "merkez_yaricap_mil": 200, "otomatik_bolge": True,
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
     "foto_kontrol_sayisi": 4, "claude_model": "claude-opus-5-5", "durum_raporu_saat": 6,
@@ -105,6 +107,21 @@ def gelen_ayari_uygula(gelen):
         ayar["anthropic_api_key"] = anahtar
     if gelen.get("anthropic_api_key_sil"):
         ayar["anthropic_api_key"] = ""
+    # merkez zip degistiyse yerini bul (bolgeler, OfferUp ve eBay buna gore ayarlanir)
+    zip_kodu = str(ayar.get("merkez_zip", "")).strip()
+    if not zip_kodu:
+        for k in ("merkez_lat", "merkez_lon", "merkez_ad", "merkez_slug"):
+            ayar.pop(k, None)
+    elif zip_kodu != ayar.get("_merkez_bulunan_zip") or ayar.get("merkez_lat") is None:
+        import konum
+        try:
+            lat, lon, ad, slug = konum.zip_bul(zip_kodu)
+            ayar.update(merkez_zip=zip_kodu[:5], merkez_lat=lat, merkez_lon=lon, merkez_ad=ad,
+                        merkez_slug=slug, _merkez_bulunan_zip=zip_kodu[:5])
+        except Exception as e:
+            hatalar.append(str(e))
+    if not 5 <= ayar.get("merkez_yaricap_mil", 200) <= 1000:
+        hatalar.append("Yaricap 5 ile 1000 mil arasinda olmali")
     if ayar["min_fiyat"] > ayar["max_fiyat"]:
         hatalar.append("En dusuk fiyat en yuksekten buyuk olamaz")
     if ayar["kontrol_araligi_dakika"] < 2:
@@ -122,6 +139,10 @@ def disari_ver(ayar):
     d["api_key_var"] = bool(str(ayar.get("anthropic_api_key", "")).strip())
     d["eposta_ayarli"] = bool(str(ayar.get("eposta_uygulama_sifresi", "")).strip())
     d["ebay_ayarli"] = bool(str(ayar.get("ebay_app_id", "")).strip())
+    import konum
+    d["merkez_ad"] = ayar.get("merkez_ad", "")
+    d["merkez_lat"], d["merkez_lon"] = ayar.get("merkez_lat"), ayar.get("merkez_lon")
+    d["bolge_tablosu"] = konum.BOLGELER
     return d
 
 
@@ -176,125 +197,194 @@ def tum_oturumlari_kapat():
 
 SAYFA = r"""<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Araba botu ayarlari</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Araba botu</title>
 <style>
-  :root { --bg:#f6f7f9; --kart:#fff; --yazi:#1d2330; --soluk:#667085; --cizgi:#e3e6eb; --ana:#1f6feb; --ana-acik:#e8f0fe; --iyi:#1a7f37; --kotu:#cf222e; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0f1218; --kart:#171b23; --yazi:#e6e9ef; --soluk:#98a2b3; --cizgi:#2a303c; --ana:#4c8dff; --ana-acik:#1c2a44; --iyi:#3fb950; --kotu:#f85149; } }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--yazi); }
-  main { max-width:860px; margin:0 auto; padding:20px 14px 120px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  .alt { color:var(--soluk); margin:0 0 18px; }
-  section { background:var(--kart); border:1px solid var(--cizgi); border-radius:10px; padding:16px; margin-bottom:14px; }
-  h2 { font-size:16px; margin:0 0 12px; }
-  .izgara { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:12px; }
-  label { display:block; font-size:13px; color:var(--soluk); margin-bottom:4px; }
+  :root {
+    --bg:#f2f4f7; --kart:#ffffff; --yazi:#101828; --soluk:#667085; --cizgi:#e4e7ec; --alan:#f9fafb;
+    --ana:#2563eb; --ana-yumusak:#eff4ff; --iyi:#12b76a; --kotu:#f04438; --sari:#f79009;
+    --golge:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08); --r:14px;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg:#0b1120; --kart:#131b2e; --yazi:#e8ecf4; --soluk:#94a0b8; --cizgi:#243049; --alan:#0f172a;
+    --ana:#5b8cff; --ana-yumusak:#1a2747; --golge:none; } }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif; background:var(--bg); color:var(--yazi); }
+  header { position:sticky; top:0; z-index:5; background:#0f172a; color:#fff; padding:14px 16px calc(14px); }
+  header .ic { max-width:880px; margin:0 auto; display:flex; align-items:center; gap:12px; }
+  header .logo { width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#3b82f6,#22c55e); display:grid; place-items:center; font-size:20px; }
+  header h1 { font-size:17px; margin:0; font-weight:650; letter-spacing:-.01em; }
+  header p { margin:0; font-size:13px; color:#a5b4cf; }
+  #cikis { margin-left:auto; background:transparent; border:1px solid #334155; color:#cbd5e1; padding:6px 12px; font-size:13px; border-radius:8px; cursor:pointer; }
+  main { max-width:880px; margin:0 auto; padding:16px 14px 130px; display:grid; gap:14px; }
+  @media (min-width:860px) { main { grid-template-columns:1fr 1fr; align-items:start; } .genis { grid-column:1 / -1; } }
+  .kart { background:var(--kart); border:1px solid var(--cizgi); border-radius:var(--r); box-shadow:var(--golge); padding:18px; }
+  .kart h2 { display:flex; align-items:center; gap:10px; font-size:16px; margin:0 0 4px; font-weight:650; letter-spacing:-.01em; }
+  .kart h2 .ikon { width:30px; height:30px; border-radius:8px; background:var(--ana-yumusak); display:grid; place-items:center; font-size:16px; }
+  .aciklama { color:var(--soluk); font-size:13px; margin:0 0 14px; }
+  label.baslik { display:block; font-size:13px; font-weight:550; color:var(--soluk); margin:0 0 6px; }
   input[type=number], input[type=text], input[type=password], input[type=search], textarea {
-    width:100%; padding:9px 10px; border:1px solid var(--cizgi); border-radius:6px; background:var(--bg); color:var(--yazi); font:inherit; font-size:16px; }
-  textarea { min-height:110px; resize:vertical; }
-  .tik { display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--yazi); font-size:15px; }
-  .tik input { width:20px; height:20px; flex:none; }
-  .tik small { color:var(--soluk); }
-  .not { font-size:13px; color:var(--soluk); margin:6px 0 0; }
-  .bolgeler { display:flex; flex-wrap:wrap; gap:0 18px; }
-  .secili { display:flex; flex-wrap:wrap; gap:6px; min-height:34px; padding:6px; border:1px dashed var(--cizgi); border-radius:8px; margin-bottom:10px; }
-  .secili .bos { color:var(--soluk); font-size:14px; padding:3px 4px; }
-  .cip { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid var(--cizgi); background:var(--bg); font-size:14px; cursor:pointer; user-select:none; }
+    width:100%; padding:11px 12px; border:1px solid var(--cizgi); border-radius:10px; background:var(--alan); color:var(--yazi);
+    font:inherit; font-size:16px; outline:none; transition:border-color .15s, box-shadow .15s; }
+  input:focus, textarea:focus { border-color:var(--ana); box-shadow:0 0 0 3px var(--ana-yumusak); }
+  textarea { min-height:120px; resize:vertical; font-size:14px; line-height:1.6; }
+  .cift { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; }
+  .cift span { color:var(--soluk); }
+  .izgara { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:12px; }
+  .blok { margin-top:14px; }
+  .on-ek { position:relative; } .on-ek input { padding-left:26px; } .on-ek::before { content:"$"; position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--soluk); }
+  /* anahtar (toggle) */
+  .satir { display:flex; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--cizgi); cursor:pointer; }
+  .satir:first-of-type { border-top:0; }
+  .satir .metin { flex:1; } .satir .metin b { font-weight:550; display:block; } .satir .metin small { color:var(--soluk); font-size:13px; }
+  .anahtar { position:relative; width:46px; height:28px; flex:none; }
+  .anahtar input { opacity:0; width:0; height:0; position:absolute; }
+  .anahtar i { position:absolute; inset:0; border-radius:99px; background:var(--cizgi); transition:.2s; }
+  .anahtar i::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:.2s; }
+  .anahtar input:checked + i { background:var(--ana); }
+  .anahtar input:checked + i::after { transform:translateX(18px); }
+  .anahtar input:focus-visible + i { box-shadow:0 0 0 3px var(--ana-yumusak); }
+  /* konum */
+  .zip-satir { display:grid; grid-template-columns:130px 1fr; gap:12px; align-items:end; }
+  .yer { display:flex; align-items:center; gap:8px; min-height:46px; padding:0 12px; border-radius:10px; background:var(--ana-yumusak); color:var(--ana); font-weight:600; }
+  .yer.bos { background:var(--alan); color:var(--soluk); font-weight:400; }
+  .kaydirici { display:flex; align-items:center; gap:12px; }
+  input[type=range] { flex:1; accent-color:var(--ana); height:28px; }
+  .yaricap-deger { min-width:84px; text-align:right; font-weight:650; font-variant-numeric:tabular-nums; }
+  .ciplar { display:flex; flex-wrap:wrap; gap:6px; }
+  .cip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:99px; border:1px solid var(--cizgi); background:var(--alan); font-size:14px; cursor:pointer; user-select:none; transition:.12s; }
+  .cip:hover { border-color:var(--ana); }
   .cip.on { background:var(--ana); border-color:var(--ana); color:#fff; }
-  .secili .cip { background:var(--ana-acik); border-color:var(--ana); color:var(--yazi); }
+  .cip.pasif { cursor:default; } .cip.pasif:hover { border-color:var(--cizgi); }
+  .cip small { opacity:.75; font-size:12px; }
+  .secili { display:flex; flex-wrap:wrap; gap:6px; min-height:46px; padding:8px; border:1.5px dashed var(--cizgi); border-radius:12px; margin-bottom:12px; }
+  .secili .bos { color:var(--soluk); font-size:14px; padding:4px 6px; }
+  .secili .cip { background:var(--ana-yumusak); border-color:transparent; color:var(--ana); font-weight:550; }
   .secili .cip b { font-weight:400; opacity:.7; }
-  .marka { border-top:1px solid var(--cizgi); padding:8px 0; }
-  .marka-bas { display:flex; align-items:center; gap:10px; cursor:pointer; }
-  .marka-bas .ok { margin-left:auto; color:var(--soluk); font-size:13px; }
-  .modeller { display:none; flex-wrap:wrap; gap:6px; padding:8px 0 4px; }
+  .marka { border-top:1px solid var(--cizgi); }
+  .marka-bas { display:flex; align-items:center; gap:12px; padding:11px 2px; cursor:pointer; }
+  .marka-bas .ad { font-weight:550; } .marka-bas .sayac { margin-left:auto; color:var(--soluk); font-size:13px; }
+  .marka-bas .ok { color:var(--soluk); transition:transform .15s; } .marka.acik .ok { transform:rotate(180deg); }
+  .marka-bas input { width:20px; height:20px; accent-color:var(--ana); }
+  .modeller { display:none; flex-wrap:wrap; gap:6px; padding:0 0 12px 32px; }
   .marka.acik .modeller { display:flex; }
-  .ekle { display:flex; gap:8px; margin-top:10px; }
-  .ekle input { flex:1; }
-  .alt-cubuk { position:fixed; left:0; right:0; bottom:0; background:var(--kart); border-top:1px solid var(--cizgi); padding:10px 14px; }
-  .alt-cubuk div { max-width:860px; margin:0 auto; display:flex; align-items:center; gap:12px; }
-  button { background:var(--ana); color:#fff; border:0; border-radius:8px; padding:10px 20px; font:600 15px system-ui,sans-serif; cursor:pointer; }
-  button.ikincil { background:transparent; color:var(--ana); border:1px solid var(--cizgi); font-weight:500; }
-  #durum { font-size:14px; }
-  .iyi { color:var(--iyi); } .kotu { color:var(--kotu); }
-  #cikis { margin-left:auto; }
+  #katalog { max-height:420px; overflow:auto; margin-top:10px; padding-right:4px; }
+  .ekle { display:flex; gap:8px; margin-top:12px; } .ekle input { flex:1; }
+  button { font:600 15px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; border-radius:10px; cursor:pointer; }
+  .dugme { background:var(--ana); color:#fff; border:0; padding:12px 26px; }
+  .dugme:disabled { opacity:.5; cursor:default; }
+  .ikincil { background:transparent; color:var(--ana); border:1px solid var(--cizgi); padding:10px 16px; }
+  .bag { color:var(--soluk); font-size:13px; background:none; border:0; padding:0; text-decoration:underline; font-weight:400; }
+  .alt-cubuk { position:fixed; left:0; right:0; bottom:0; z-index:5; background:color-mix(in srgb, var(--kart) 92%, transparent); backdrop-filter:blur(8px); border-top:1px solid var(--cizgi); padding:12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .alt-cubuk .ic { max-width:880px; margin:0 auto; display:flex; align-items:center; gap:14px; }
+  #durum { font-size:14px; color:var(--soluk); }
+  #durum.iyi { color:var(--iyi); } #durum.kotu { color:var(--kotu); } #durum.degisti { color:var(--sari); }
+  details summary { cursor:pointer; color:var(--ana); font-size:14px; font-weight:550; margin-top:12px; }
+  .not { color:var(--soluk); font-size:13px; margin:8px 0 0; }
 </style></head>
-<body><main>
-<h1>Araba botu ayarlari</h1>
-<p class="alt">Kaydettigin ayarlar botun bir sonraki turunda devreye girer.</p>
+<body>
+<header><div class="ic"><div class="logo">🚗</div><div><h1>Araba botu</h1><p id="ust_ozet">Ayarlar yukleniyor...</p></div>
+  <button id="cikis" type="button" hidden>Cikis</button></div></header>
+<main>
 
-<section><h2>Marka ve model</h2>
-  <p class="not" style="margin-top:0">Secili olanlar asagida. Hic secim yoksa butun markalar gelir. Markanin kutusunu isaretlersen o markanin her modeli gelir, sadece bazi modellerini istiyorsan markaya dokunup modelleri sec.</p>
+<section class="kart genis">
+  <h2><span class="ikon">📍</span>Konum</h2>
+  <p class="aciklama">Merkez zip kodunu ve yaricapi yaz. Craigslist bolgeleri, OfferUp ve eBay buna gore ayarlanir.</p>
+  <div class="zip-satir">
+    <div><label class="baslik" for="merkez_zip">Zip kodu</label><input type="text" inputmode="numeric" maxlength="5" id="merkez_zip" placeholder="04101"></div>
+    <div class="yer bos" id="merkez_ad">Kaydedince sehir burada gorunur</div>
+  </div>
+  <div class="blok"><label class="baslik" for="merkez_yaricap_mil">Yaricap</label>
+    <div class="kaydirici"><input type="range" id="merkez_yaricap_mil" min="10" max="400" step="5"><span class="yaricap-deger" id="yaricap_yazi"></span></div></div>
+  <div class="blok"><label class="baslik">Bakilacak Craigslist bolgeleri</label><div class="ciplar" id="bolge_ciplar"></div></div>
+  <label class="satir" style="border-top:0;margin-top:6px"><span class="metin"><b>Bolgeleri otomatik sec</b><small>Kapatirsan bolgelere dokunup kendin secersin</small></span>
+    <span class="anahtar"><input type="checkbox" id="otomatik_bolge"><i></i></span></label>
+</section>
+
+<section class="kart genis">
+  <h2><span class="ikon">🚙</span>Marka ve model</h2>
+  <p class="aciklama">Hic secim yoksa butun markalar gelir. Markanin kutusu o markanin butun modelleri demek. Sadece bazi modelleri istiyorsan markaya dokunup modelleri sec.</p>
   <div class="secili" id="secili"></div>
   <input type="search" id="ara" placeholder="Marka ya da model ara (ornek: corolla)">
-  <div id="katalog" style="margin-top:8px"></div>
+  <div id="katalog"></div>
   <div class="ekle"><input type="text" id="ozel" placeholder="Listede yoksa yaz (ornek: crown victoria)"><button class="ikincil" id="ozel_ekle" type="button">Ekle</button></div>
-  <p class="not"><a href="#" id="hepsini_temizle">Secimi temizle (butun markalar gelsin)</a></p>
+  <p class="not"><button class="bag" id="hepsini_temizle" type="button">Secimi temizle (butun markalar gelsin)</button></p>
 </section>
 
-<section><h2>Fiyat, yil, mil</h2>
+<section class="kart">
+  <h2><span class="ikon">💵</span>Fiyat, yil, mil</h2>
+  <p class="aciklama">Bu araligin disindaki ilanlar hic gelmez.</p>
+  <label class="baslik">Fiyat</label>
+  <div class="cift"><div class="on-ek"><input type="number" inputmode="numeric" id="min_fiyat"></div><span>-</span><div class="on-ek"><input type="number" inputmode="numeric" id="max_fiyat"></div></div>
+  <div class="izgara blok">
+    <div><label class="baslik" for="min_yil">En eski yil</label><input type="number" inputmode="numeric" id="min_yil"></div>
+    <div><label class="baslik" for="max_mil">En fazla mil</label><input type="number" inputmode="numeric" id="max_mil" step="1000"></div>
+  </div>
+</section>
+
+<section class="kart">
+  <h2><span class="ikon">🛡️</span>Eleme</h2>
+  <p class="aciklama">Bayileri, kotu durumdaki arabalari ve dusuk puanlilari ayiklar.</p>
+  <label class="satir"><span class="metin"><b>Sadece sahibinden</b><small>Bayi ilanlarini alma</small></span><span class="anahtar"><input type="checkbox" id="sadece_sahibinden"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Bayi tipi fiyatlari ele</b><small>4995, 2999 gibi</small></span><span class="anahtar"><input type="checkbox" id="dealer_fiyat_ele"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Sadece temiz title</b><small>Craigslist</small></span><span class="anahtar"><input type="checkbox" id="sadece_temiz_title"><i></i></span></label>
+  <div class="izgara blok">
+    <div><label class="baslik" for="kural_min_puan">En az puan (1-10)</label><input type="number" inputmode="numeric" id="kural_min_puan" min="1" max="10"></div>
+  </div>
+</section>
+
+<section class="kart">
+  <h2><span class="ikon">🔎</span>Kaynaklar</h2>
+  <p class="aciklama">Hangi sitelere baksin.</p>
+  <label class="satir"><span class="metin"><b>Craigslist</b><small>Sahibinden ilanlar, aciklamayi da okur</small></span><span class="anahtar"><input type="checkbox" id="craigslist_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>OfferUp</b><small>Ev bilgisayarinda calisir</small></span><span class="anahtar"><input type="checkbox" id="offerup_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Uncle Henry's</b><small>Su an ilanlari okuyamiyor</small></span><span class="anahtar"><input type="checkbox" id="unclehenrys_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Devlet ihaleleri</b><small>Public Surplus, Municibid</small></span><span class="anahtar"><input type="checkbox" id="ihale_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Kredi birligi ilanlari</b><small>Coast CCU</small></span><span class="anahtar"><input type="checkbox" id="kredibirligi_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>E-posta uyarilari</b><small id="eposta_not">Facebook, cars.com, AutoTempest</small></span><span class="anahtar"><input type="checkbox" id="eposta_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>eBay Motors</b><small id="ebay_not">Yakindan teslim</small></span><span class="anahtar"><input type="checkbox" id="ebay_aktif"><i></i></span></label>
+</section>
+
+<section class="kart">
+  <h2><span class="ikon">⏱️</span>Zamanlama</h2>
+  <p class="aciklama">Ne siklikla baksin, ne siklikla haber versin.</p>
   <div class="izgara">
-    <div><label>En dusuk fiyat ($)</label><input type="number" inputmode="numeric" id="min_fiyat"></div>
-    <div><label>En yuksek fiyat ($)</label><input type="number" inputmode="numeric" id="max_fiyat"></div>
-    <div><label>En eski model yili</label><input type="number" inputmode="numeric" id="min_yil"></div>
-    <div><label>En fazla mil</label><input type="number" inputmode="numeric" id="max_mil"></div>
+    <div><label class="baslik" for="kontrol_araligi_dakika">Kac dakikada bir</label><input type="number" inputmode="numeric" id="kontrol_araligi_dakika" min="2"></div>
+    <div><label class="baslik" for="durum_raporu_saat">"Calisiyorum" mesaji (saat)</label><input type="number" inputmode="numeric" id="durum_raporu_saat" min="0"></div>
   </div>
-  <label class="tik"><input type="checkbox" id="sadece_sahibinden"> Sadece sahibinden</label>
-  <label class="tik"><input type="checkbox" id="sadece_temiz_title"> Sadece temiz title <small>(Craigslist)</small></label>
-  <label class="tik"><input type="checkbox" id="dealer_fiyat_ele"> Bayi tipi fiyatlari ele <small>(4995, 2999 gibi)</small></label>
+  <p class="not">0 saat yazarsan "calisiyorum" mesaji gelmez.</p>
 </section>
 
-<section><h2>Kaynaklar</h2>
-  <label class="tik"><input type="checkbox" id="craigslist_aktif"> Craigslist</label>
-  <div class="bolgeler" id="bolgeler"></div>
-  <input type="text" id="ek_bolge" placeholder="Ek Craigslist bolgeleri, virgulle (ornek: albany)">
-  <div style="height:10px"></div>
-  <label class="tik"><input type="checkbox" id="offerup_aktif"> OfferUp <small>(ev bilgisayarinda calisir)</small></label>
-  <div class="izgara">
-    <div><label>OfferUp merkez sehir</label><input type="text" id="offerup_sehir"></div>
-    <div><label>OfferUp yaricap (mil)</label><input type="number" inputmode="numeric" id="offerup_yaricap_mil"></div>
-  </div>
-  <label class="tik"><input type="checkbox" id="unclehenrys_aktif"> Uncle Henry's</label>
-  <label class="tik"><input type="checkbox" id="ihale_aktif"> Devlet ihaleleri <small>(Public Surplus, Municibid, GovDeals)</small></label>
-  <label class="tik"><input type="checkbox" id="kredibirligi_aktif"> Kredi birligi ilanlari <small>(Coast CCU, Acadia)</small></label>
-  <label class="tik"><input type="checkbox" id="eposta_aktif"> E-posta uyarilari <small id="eposta_not"></small></label>
-  <label class="tik"><input type="checkbox" id="ebay_aktif"> eBay Motors <small id="ebay_not"></small></label>
-</section>
-
-<section><h2>Puanlama ve zamanlama</h2>
-  <div class="izgara">
-    <div><label>En az puan (1-10)</label><input type="number" inputmode="numeric" id="kural_min_puan" min="1" max="10"></div>
-    <div><label>Kac dakikada bir baksin</label><input type="number" inputmode="numeric" id="kontrol_araligi_dakika" min="2"></div>
-    <div><label>"Calisiyorum" mesaji (saat, 0 = kapali)</label><input type="number" inputmode="numeric" id="durum_raporu_saat" min="0"></div>
-  </div>
-  <p class="not">Bot aciklamayi okuyup 1-10 puan verir. Bu puanin altindakiler gelmez. Aciklamasi okunamayan ilanlar (OfferUp) puana takilmaz.</p>
-</section>
-
-<section><h2>Kelimeler</h2>
-  <p class="not" style="margin-top:0">Her satira bir tane yaz. Ilan basliginda ve aciklamasinda aranir. "no rust", "rust free" gibi olumsuz kullanimlar eleme sebebi sayilmaz.</p>
-  <div class="izgara" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
-    <div><label>Gorurse direkt elesin</label><textarea id="elenecek_kelimeler"></textarea></div>
-    <div><label>Elemesin ama uyarsin</label><textarea id="sari_bayrak_kelimeler"></textarea></div>
-    <div><label>Arti puan</label><textarea id="artı_kelimeler"></textarea></div>
-    <div><label>Curbstoner suphesi</label><textarea id="curbstoner_kelimeler"></textarea></div>
+<section class="kart genis">
+  <h2><span class="ikon">📝</span>Kelimeler</h2>
+  <p class="aciklama">Her satira bir tane. Ilan basliginda ve aciklamasinda aranir. "no rust" gibi olumsuz kullanimlar eleme sebebi sayilmaz.</p>
+  <div class="izgara" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">
+    <div><label class="baslik">Gorurse direkt elesin</label><textarea id="elenecek_kelimeler"></textarea></div>
+    <div><label class="baslik">Elemesin ama uyarsin</label><textarea id="sari_bayrak_kelimeler"></textarea></div>
+    <div><label class="baslik">Arti puan</label><textarea id="artı_kelimeler"></textarea></div>
+    <div><label class="baslik">Curbstoner suphesi</label><textarea id="curbstoner_kelimeler"></textarea></div>
   </div>
 </section>
 
-<section><h2>Yapay zeka degerlendirmesi (API kredisi ister)</h2>
-  <label class="tik"><input type="checkbox" id="ai_aktif"> Ilani yapay zeka okusun, sadece begendiklerini gondersin</label>
-  <div class="izgara">
-    <div><label>En az puan (1-10)</label><input type="number" inputmode="numeric" id="ai_min_puan" min="1" max="10"></div>
-    <div><label>Hedef net kar ($)</label><input type="number" inputmode="numeric" id="hedef_net_kar"></div>
-    <div><label>Tamir tamponu ($)</label><input type="number" inputmode="numeric" id="tamir_tamponu"></div>
-    <div><label>Ilan basina fotograf</label><input type="number" inputmode="numeric" id="foto_kontrol_sayisi" min="1" max="8"></div>
-    <div><label>Claude modeli</label><input type="text" id="claude_model"></div>
-  </div>
-  <label style="margin-top:12px">Anthropic API anahtari</label><input type="password" id="anthropic_api_key" autocomplete="off">
-  <p class="not" id="api_durum"></p>
+<section class="kart genis">
+  <h2><span class="ikon">🤖</span>Yapay zeka</h2>
+  <p class="aciklama">Ilani ve fotograflari Claude okusun, sadece begendiklerini gondersin. API kredisi ister.</p>
+  <label class="satir" style="border-top:0"><span class="metin"><b>Yapay zeka degerlendirmesi</b><small id="api_durum"></small></span><span class="anahtar"><input type="checkbox" id="ai_aktif"><i></i></span></label>
+  <details><summary>Ayrintilar</summary>
+    <div class="izgara blok">
+      <div><label class="baslik">En az puan</label><input type="number" inputmode="numeric" id="ai_min_puan" min="1" max="10"></div>
+      <div><label class="baslik">Hedef net kar ($)</label><input type="number" inputmode="numeric" id="hedef_net_kar"></div>
+      <div><label class="baslik">Tamir tamponu ($)</label><input type="number" inputmode="numeric" id="tamir_tamponu"></div>
+      <div><label class="baslik">Fotograf sayisi</label><input type="number" inputmode="numeric" id="foto_kontrol_sayisi" min="1" max="8"></div>
+      <div><label class="baslik">Model</label><input type="text" id="claude_model"></div>
+    </div>
+    <div class="blok"><label class="baslik">Anthropic API anahtari</label><input type="password" id="anthropic_api_key" autocomplete="off"></div>
+  </details>
 </section>
 </main>
 
-<div class="alt-cubuk"><div><button id="kaydet">Kaydet</button><span id="durum"></span><button class="ikincil" id="cikis" type="button" hidden>Cikis</button></div></div>
+<div class="alt-cubuk"><div class="ic"><button class="dugme" id="kaydet">Kaydet</button><span id="durum"></span></div></div>
 
 <script>
 const KATALOG = {
@@ -327,41 +417,35 @@ const KATALOG = {
   "Cadillac": ["DeVille","DTS","CTS","SRX"],
   "Lincoln": ["Town Car","MKZ"]
 };
-// markalarin ilanlarda gecen diger yazilislari (hepsi ayni anda listeye eklenir)
 const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mercedes"]};
-
-const BOLGELER = [["maine","Maine"],["nh","New Hampshire"],["boston","Boston"],["worcester","Worcester"],
-  ["vermont","Vermont"],["westernmass","Western Mass"],["southcoast","South Coast MA"],["capecod","Cape Cod"],
-  ["providence","Rhode Island"],["hartford","Hartford"],["newhaven","New Haven"],["newlondon","Eastern CT"]];
-const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","offerup_yaricap_mil","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan"];
-const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif"];
+const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil"];
+const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
-const YAZI = ["offerup_sehir","claude_model"];
+const YAZI = ["claude_model","merkez_zip"];
 const $ = id => document.getElementById(id);
 const kucuk = s => s.toLowerCase();
-let secim = [];   // aranan_modeller, kucuk harf
+const kacis = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let secim = [], bolgeSecim = [], tablo = [], merkez = null, kayitli = "";
 
-function markaSecili(m) { return secim.includes(kucuk(m)); }
-function modelSecili(md) { return secim.includes(kucuk(md)); }
+// ---- marka / model
+const markaSecili = m => secim.includes(kucuk(m));
+const modelSecili = md => secim.includes(kucuk(md));
 function ekle(...k) { k.map(kucuk).forEach(x => { if (!secim.includes(x)) secim.push(x); }); ciz(); }
 function cikar(...k) { const s = new Set(k.map(kucuk)); secim = secim.filter(x => !s.has(x)); ciz(); }
 function markaDegistir(m) {
   const takma = TAKMA[kucuk(m)] || [];
-  if (markaSecili(m)) cikar(m, ...takma);
-  else { cikar(...KATALOG[m]); ekle(m, ...takma); }   // marka secilince modelleri ayrica gerekmez
+  if (markaSecili(m)) cikar(m, ...takma); else { cikar(...KATALOG[m]); ekle(m, ...takma); }
 }
 function modelDegistir(m, md) {
   if (modelSecili(md)) return cikar(md);
-  if (markaSecili(m)) cikar(m, ...(TAKMA[kucuk(m)] || []));   // markanin tamami yerine sadece bu model
+  if (markaSecili(m)) cikar(m, ...(TAKMA[kucuk(m)] || []));
   ekle(md);
 }
-
 function ciz() {
   const kutu = $("secili"); kutu.innerHTML = "";
   if (!secim.length) kutu.innerHTML = '<span class="bos">Hic secim yok: butun markalar gelir</span>';
   secim.forEach(x => {
-    const c = document.createElement("span"); c.className = "cip";
-    c.innerHTML = `${x.replace(/</g,"&lt;")} <b>✕</b>`;
+    const c = document.createElement("span"); c.className = "cip"; c.innerHTML = `${kacis(x)} <b>✕</b>`;
     c.onclick = () => cikar(x); kutu.appendChild(c);
   });
   const q = kucuk($("ara").value.trim());
@@ -373,22 +457,67 @@ function ciz() {
     const d = document.createElement("div"); d.className = "marka"; d.dataset.m = m;
     if (acik.has(m) || (q && uyan.length)) d.classList.add("acik");
     const kac = modeller.filter(modelSecili).length;
-    d.innerHTML = `<div class="marka-bas"><input type="checkbox" ${markaSecili(m) ? "checked" : ""} aria-label="${m} tum modeller">
-      <span>${m}</span><span class="ok">${markaSecili(m) ? "tum modeller" : kac ? kac + " model" : ""} ▾</span></div><div class="modeller"></div>`;
-    d.querySelector("input").onclick = e => { e.stopPropagation(); markaDegistir(m); };
+    d.innerHTML = `<div class="marka-bas"><input type="checkbox" ${markaSecili(m) ? "checked" : ""} aria-label="${m} butun modeller">
+      <span class="ad">${m}</span><span class="sayac">${markaSecili(m) ? "butun modeller" : kac ? kac + " model" : ""}</span><span class="ok">▾</span></div><div class="modeller"></div>`;
+    d.querySelector("input").onclick = e => { e.stopPropagation(); markaDegistir(m); degisti(); };
     d.querySelector(".marka-bas").onclick = () => d.classList.toggle("acik");
     const md = d.querySelector(".modeller");
     (q && !kucuk(m).includes(q) ? uyan : modeller).forEach(x => {
       const c = document.createElement("span"); c.className = "cip" + (modelSecili(x) ? " on" : ""); c.textContent = x;
-      c.onclick = () => modelDegistir(m, x); md.appendChild(c);
+      c.onclick = () => { modelDegistir(m, x); degisti(); }; md.appendChild(c);
     });
     kat.appendChild(d);
   });
 }
 $("ara").oninput = ciz;
-$("ozel_ekle").onclick = () => { const v = $("ozel").value.trim(); if (v) { ekle(v); $("ozel").value = ""; } };
+$("ozel_ekle").onclick = () => { const v = $("ozel").value.trim(); if (v) { ekle(v); $("ozel").value = ""; degisti(); } };
 $("ozel").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); $("ozel_ekle").click(); } };
-$("hepsini_temizle").onclick = e => { e.preventDefault(); secim = []; ciz(); };
+$("hepsini_temizle").onclick = () => { secim = []; ciz(); degisti(); };
+
+// ---- konum
+function mesafe(a1, o1, a2, o2) {
+  const r = 3958.8, rad = x => x * Math.PI / 180;
+  const dp = rad(a2 - a1), dl = rad(o2 - o1);
+  const a = Math.sin(dp/2)**2 + Math.cos(rad(a1)) * Math.cos(rad(a2)) * Math.sin(dl/2)**2;
+  return 2 * r * Math.asin(Math.sqrt(a));
+}
+function bolgeCiz() {
+  const r = +$("merkez_yaricap_mil").value;
+  $("yaricap_yazi").textContent = r + " mil";
+  const oto = $("otomatik_bolge").checked && merkez;
+  const kutu = $("bolge_ciplar"); kutu.innerHTML = "";
+  const secilen = oto ? tablo.filter(([k,,la,lo,by]) => mesafe(merkez[0], merkez[1], la, lo) <= r + by).map(b => b[0]) : bolgeSecim;
+  tablo.forEach(([k, ad, la, lo]) => {
+    const c = document.createElement("span");
+    c.className = "cip" + (secilen.includes(k) ? " on" : "") + (oto ? " pasif" : "");
+    c.innerHTML = kacis(ad) + (merkez ? ` <small>${Math.round(mesafe(merkez[0], merkez[1], la, lo))} mi</small>` : "");
+    if (!oto) c.onclick = () => { bolgeSecim = bolgeSecim.includes(k) ? bolgeSecim.filter(x => x !== k) : [...bolgeSecim, k]; bolgeCiz(); degisti(); };
+    kutu.appendChild(c);
+  });
+}
+$("merkez_yaricap_mil").oninput = () => { bolgeCiz(); degisti(); };
+$("otomatik_bolge").addEventListener("change", bolgeCiz);
+
+// ---- yukle / kaydet
+function topla() {
+  const g = {};
+  SAYI.forEach(k => g[k] = $(k).value);
+  TIK.forEach(k => g[k] = $(k).checked);
+  LISTE.forEach(k => g[k] = $(k).value);
+  YAZI.forEach(k => g[k] = $(k).value);
+  g.aranan_modeller = secim;
+  g.craigslist_bolgeleri = bolgeSecim;
+  g.anthropic_api_key = $("anthropic_api_key").value;
+  return g;
+}
+function degisti() {
+  const d = $("durum");
+  if (JSON.stringify(topla()) !== kayitli) { d.className = "degisti"; d.textContent = "Kaydedilmemis degisiklik var"; }
+  else if (d.className === "degisti") { d.className = ""; d.textContent = ""; }
+}
+document.addEventListener("input", e => { if (e.target.id !== "ara") degisti(); });
+document.addEventListener("change", degisti);
+window.addEventListener("beforeunload", e => { if ($("durum").className === "degisti") { e.preventDefault(); e.returnValue = ""; } });
 
 async function yukle() {
   const r = await fetch("ayarlar");
@@ -399,40 +528,34 @@ async function yukle() {
   LISTE.forEach(k => $(k).value = (a[k] || []).join("\n"));
   YAZI.forEach(k => $(k).value = a[k] ?? "");
   secim = (a.aranan_modeller || []).map(kucuk); ciz();
-  const secili = new Set(a.craigslist_bolgeleri || []);
-  const kutu = $("bolgeler"); kutu.innerHTML = "";
-  BOLGELER.forEach(([k, ad]) => {
-    const l = document.createElement("label"); l.className = "tik";
-    l.innerHTML = `<input type="checkbox" value="${k}"> ${ad}`;
-    l.firstChild.checked = secili.has(k); secili.delete(k); kutu.appendChild(l);
-  });
-  $("ek_bolge").value = [...secili].join(", ");
+  tablo = a.bolge_tablosu || []; bolgeSecim = a.craigslist_bolgeleri || [];
+  merkez = a.merkez_lat != null ? [a.merkez_lat, a.merkez_lon] : null;
+  const yer = $("merkez_ad");
+  yer.textContent = a.merkez_ad ? "📍 " + a.merkez_ad : "Kaydedince sehir burada gorunur";
+  yer.className = "yer" + (a.merkez_ad ? "" : " bos");
+  bolgeCiz();
   $("anthropic_api_key").value = "";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
-  $("api_durum").textContent = a.api_key_var ? "API anahtari kayitli." : "API anahtari yok, yapay zeka degerlendirmesi calismaz.";
-  $("eposta_not").textContent = a.eposta_ayarli ? "" : "(Gmail sifresi girilmemis, calismaz)";
-  $("ebay_not").textContent = a.ebay_ayarli ? "" : "(eBay anahtari girilmemis, calismaz)";
+  $("api_durum").textContent = a.api_key_var ? "API anahtari kayitli" : "API anahtari yok, acsan da calismaz";
+  if (!a.eposta_ayarli) $("eposta_not").textContent = "Gmail sifresi girilmemis, calismaz";
+  if (!a.ebay_ayarli) $("ebay_not").textContent = "eBay anahtari girilmemis, calismaz";
   $("cikis").hidden = !a.uzak;
+  const n = secim.length;
+  $("ust_ozet").textContent = `$${(+a.min_fiyat).toLocaleString()}-$${(+a.max_fiyat).toLocaleString()} · ${a.min_yil}+ · ` +
+    (a.merkez_ad ? `${a.merkez_ad} ${a.merkez_yaricap_mil} mil` : "merkez yok") + ` · ${n ? n + " marka/model" : "butun markalar"}`;
+  kayitli = JSON.stringify(topla());
 }
 
 $("kaydet").onclick = async () => {
-  const g = {};
-  SAYI.forEach(k => g[k] = $(k).value);
-  TIK.forEach(k => g[k] = $(k).checked);
-  LISTE.forEach(k => g[k] = $(k).value);
-  YAZI.forEach(k => g[k] = $(k).value);
-  g.aranan_modeller = secim;
-  g.craigslist_bolgeleri = [...document.querySelectorAll("#bolgeler input:checked")].map(i => i.value)
-    .concat($("ek_bolge").value.split(",").map(s => s.trim().toLowerCase()).filter(Boolean));
-  g.anthropic_api_key = $("anthropic_api_key").value;
-  const d = $("durum"); d.className = ""; d.textContent = "Kaydediliyor...";
+  const d = $("durum"), b = $("kaydet"); d.className = ""; d.textContent = "Kaydediliyor..."; b.disabled = true;
   try {
-    const cevap = await fetch("kaydet", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(g)});
-    if (cevap.status === 401) { d.className = "kotu"; d.textContent = "Oturum bitmis. Telegram'a /panel yaz, gelen linke dokun."; return; }
+    const cevap = await fetch("kaydet", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(topla())});
+    if (cevap.status === 401) { d.className = "kotu"; d.textContent = "Oturum bitmis. Telegram'a /panel yaz."; return; }
     const r = await cevap.json();
-    if (r.ok) { d.className = "iyi"; d.textContent = "Kaydedildi. Bir sonraki turda devreye girer."; yukle(); }
+    if (r.ok) { await yukle(); d.className = "iyi"; d.textContent = "✓ Kaydedildi. Bir sonraki turda devreye girer."; }
     else { d.className = "kotu"; d.textContent = r.hatalar.join(". "); }
-  } catch (e) { d.className = "kotu"; d.textContent = "Panele ulasilamadi. Internetini ya da botu kontrol et."; }
+  } catch (e) { d.className = "kotu"; d.textContent = "Panele ulasilamadi. Interneti kontrol et."; }
+  finally { b.disabled = false; }
 };
 $("cikis").onclick = async () => { await fetch("cikis", {method:"POST"}); location.href = "giris"; };
 yukle();
