@@ -31,6 +31,8 @@ YARDIM = """Komutlar:
 /liste ele - bir listenin tamamini gosterir
 /foto ac  veya  /foto kapat - fotograf kontrolu
 /sahibinden ac  veya  /sahibinden kapat
+/offerup ac|kapat - OfferUp sitesini tarama
+/eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /durum - bot calisiyor mu
 Degisiklikler botun bir sonraki turunda devreye girer."""
 
@@ -79,8 +81,9 @@ def komutu_isle(metin, durum_fn):
             return _kaydet({"max_mil": arg[0]})
         if komut == "/aralik" and len(arg) == 1:
             return _kaydet({"kontrol_araligi_dakika": arg[0]})
-        if komut in ("/foto", "/sahibinden") and len(arg) == 1 and arg[0].lower() in ("ac", "aç", "kapat"):
-            alan = "foto_kontrol_aktif" if komut == "/foto" else "sadece_sahibinden"
+        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta") and len(arg) == 1 and arg[0].lower() in ("ac", "aç", "kapat"):
+            alan = {"/foto": "foto_kontrol_aktif", "/sahibinden": "sadece_sahibinden",
+                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif"}[komut]
             return _kaydet({alan: arg[0].lower() != "kapat"})
         if komut == "/liste" and len(arg) == 1 and arg[0].lower() in LISTELER:
             liste = a.get(LISTELER[arg[0].lower()], [])

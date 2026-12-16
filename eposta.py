@@ -22,12 +22,14 @@ GONDERENLER = {
     "facebookmail.com": "Facebook (e-posta)",
     "autotempest.com": "AutoTempest (e-posta)",
     "cars.com": "Cars.com (e-posta)",
+    "offerup.com": "OfferUp (e-posta)",
 }
 
 # ilan linki tanima: (desen, id oneki). Desen ham ve unquote edilmis URL'de aranir.
 LINK_DESENLERI = [
     (re.compile(r"marketplace/item/(\d+)"), "fb"),
     (re.compile(r"cars\.com/vehicledetail/([\w-]+)"), "cars"),
+    (re.compile(r"offerup\.com/item/detail/([\w-]+)"), "ou"),
     (re.compile(r"autotempest\.com/(?:details|listing|redirect|r)/([\w-]+)"), "at"),
 ]
 
