@@ -528,6 +528,9 @@ def degerlendir(ilan, ayar, db):
     if curb:
         uyarilar.append("curbstoner suphesi (kelime): " + ", ".join(curb))
 
+    if ilan.get("cok_satisli"):
+        uyarilar.append("satici eBay'de cok satis yapmis, bayi ya da curbstoner olabilir")
+
     kac = telefon_kac_ilanda(db, ilan.get("telefon"), ilan["id"])
     if kac >= 1:
         uyarilar.append(f"ayni telefon {kac} baska ilanda daha var - curbstoner olabilir")
@@ -586,6 +589,9 @@ def kaynaklar(ayar, db):
         liste.append((f"craigslist {bolge}", "cl-", lambda b=bolge: craigslist_ara(b, ayar), craigslist_detay))
     if ayar.get("offerup_aktif", True):
         liste.append(("offerup", "ou-", lambda: offerup_ara(ayar), offerup_detay))
+    if ayar.get("ebay_aktif", True) and ayar.get("ebay_app_id") and ayar.get("ebay_cert_id"):
+        import ebay
+        liste.append(("ebay", "eb-", lambda: ebay.ebay_ara(ayar), None))
     if ayar.get("eposta_aktif") and ayar.get("eposta_adres"):
         import eposta
         # e-postadaki bilgi yeterli, ilan sayfasini acmiyoruz (Facebook giris istiyor)

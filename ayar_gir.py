@@ -37,5 +37,12 @@ if input("Gmail'den ilan e-postalarini (Facebook, AutoTempest, Cars.com) okuyayi
     else:
         print("  Adres ya da sifre eksik/yanlis gorunuyor, e-posta kismi atlandi.")
 
+if input("eBay Motors'u da arayayim mi? (e/h) [h]: ").strip().lower() in ("e", "evet", "y"):
+    app = input("eBay App ID (Client ID): ").strip()
+    cert = input("eBay Cert ID (Client Secret): ").strip()
+    kod = input("Arama merkezi posta kodu [04101]: ").strip() or "04101"
+    if app and cert:
+        ayar.update(ebay_aktif=True, ebay_app_id=app, ebay_cert_id=cert, ebay_posta_kodu=kod)
+
 dosya.write_text(json.dumps(ayar, ensure_ascii=False, indent=2), encoding="utf-8")
 print("config.json kaydedildi.")

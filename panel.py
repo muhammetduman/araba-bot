@@ -27,7 +27,7 @@ ALANLAR = {
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
     "foto_kontrol_aktif": bool, "foto_kontrol_sayisi": int, "foto_galeri_ele": bool,
-    "claude_model": str, "eposta_aktif": bool,
+    "claude_model": str, "eposta_aktif": bool, "ebay_aktif": bool,
 }
 
 VARSAYILAN = {

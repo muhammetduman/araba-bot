@@ -104,5 +104,10 @@
   "durum_raporu_saat": 6,
   "eposta_aktif": false,
   "eposta_adres": "",
-  "eposta_uygulama_sifresi": ""
+  "eposta_uygulama_sifresi": "",
+  "ebay_aktif": false,
+  "ebay_app_id": "",
+  "ebay_cert_id": "",
+  "ebay_posta_kodu": "04101",
+  "ebay_yaricap_mil": 200
 }
