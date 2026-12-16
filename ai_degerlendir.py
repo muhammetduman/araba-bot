@@ -32,6 +32,12 @@ Rust matters a lot in New England: frame or rocker rust is a pass, light surface
 In photos also look for dealership signs, lots full of cars for sale, windshield price stickers,
 dealer plate frames or logos.
 
+Description quality matters (the buyer's own rule):
+- No description at all: puan at most 4, and say in gerekce that there is no description.
+- Very short description (under about 30 words, e.g. "runs good, call me"): lower puan by 2.
+- Detailed, specific descriptions (maintenance done, known issues stated honestly, reason for selling)
+  are a good sign of a real owner: raise puan.
+
 Estimate resale value from your general knowledge of private-party prices for that year, make,
 model and mileage in New England. Say so when you are unsure. Be strict: send only listings
 that are worth the buyer's time. Write "gerekce" in Turkish, two short sentences.
@@ -56,6 +62,28 @@ SEMA = {
                  "saticiya_sorular"],
     "additionalProperties": False,
 }
+
+def _sistem(ayar):
+    """Sistem metni + kullanicinin paneldeki kurallari."""
+    metin = SISTEM.format(kar=ayar.get("hedef_net_kar", 1000), tampon=ayar.get("tamir_tamponu", 300))
+    kurallar = [f"Price range: ${ayar.get('min_fiyat')} - ${ayar.get('max_fiyat')}. "
+                f"Model year {ayar.get('min_yil')} or newer. At most {ayar.get('max_mil'):,} miles."
+                if isinstance(ayar.get("max_mil"), int) else ""]
+    if ayar.get("aranan_modeller"):
+        kurallar.append("Only interested in: " + ", ".join(ayar["aranan_modeller"]) + ".")
+    if ayar.get("elenecek_kelimeler"):
+        kurallar.append("Pass (karar=ele) if the listing really has any of these problems (not when negated, "
+                        "e.g. 'no rust' is fine): " + ", ".join(ayar["elenecek_kelimeler"][:60]) + ".")
+    if ayar.get("sari_bayrak_kelimeler"):
+        kurallar.append("Caution, lower puan a little but do not pass: " + ", ".join(ayar["sari_bayrak_kelimeler"][:30]) + ".")
+    if ayar.get("artı_kelimeler"):
+        kurallar.append("Good signs, raise puan: " + ", ".join(ayar["artı_kelimeler"][:30]) + ".")
+    if ayar.get("curbstoner_kelimeler"):
+        kurallar.append("Curbstoner signs: " + ", ".join(ayar["curbstoner_kelimeler"][:30]) + ".")
+    if str(ayar.get("ai_ek_kurallar", "")).strip():
+        kurallar.append("Extra rules from the buyer (may be in Turkish, follow them):\n" + str(ayar["ai_ek_kurallar"]).strip()[:3000])
+    return metin + "\n\nThe buyer's current filter settings:\n- " + "\n- ".join(k for k in kurallar if k)
+
 
 _uyarildi = set()
 
@@ -162,8 +190,7 @@ def gemini_degerlendir(ilan, ayar, uyarilar, log):
                 for f in fotolar]
     parcalar.append({"text": _bilgi_metni(ilan, uyarilar, len(fotolar))})
     govde = {
-        "system_instruction": {"parts": [{"text": SISTEM.format(kar=ayar.get("hedef_net_kar", 1000),
-                                                                tampon=ayar.get("tamir_tamponu", 300))}]},
+        "system_instruction": {"parts": [{"text": _sistem(ayar)}]},
         "contents": [{"role": "user", "parts": parcalar}],
         "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": _gemini_sema(SEMA)},
     }
@@ -232,7 +259,7 @@ def degerlendir(ilan, ayar, uyarilar, log):
     istek = dict(
         model=model,
         max_tokens=4000,
-        system=SISTEM.format(kar=ayar.get("hedef_net_kar", 1000), tampon=ayar.get("tamir_tamponu", 300)),
+        system=_sistem(ayar),
         output_config={"effort": ayar.get("ai_effort", "low"), "format": {"type": "json_schema", "schema": SEMA}},
         messages=[{"role": "user", "content": fotolar + [{"type": "text", "text": metin}]}],
     )
@@ -327,8 +354,7 @@ def gemini_link_ile(ilan, ayar, log):
              "sayfa_okundu (true only if you actually read the seller's description on the page), "
              "aciklama (the seller's description text as written, max 1500 characters, empty if not read).")
     govde = {
-        "system_instruction": {"parts": [{"text": SISTEM.format(kar=ayar.get("hedef_net_kar", 1000),
-                                                                tampon=ayar.get("tamir_tamponu", 300))}]},
+        "system_instruction": {"parts": [{"text": _sistem(ayar)}]},
         "contents": [{"role": "user", "parts": [{"text": istem}]}],
         "tools": [{"url_context": {}}],
     }

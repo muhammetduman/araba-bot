@@ -48,7 +48,7 @@ ALANLAR = {
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
     "ai_aktif": bool, "ai_min_puan": int, "kural_min_puan": int, "hedef_net_kar": int, "tamir_tamponu": int,
-    "foto_kontrol_sayisi": int, "claude_model": str, "ai_saglayici": str, "gemini_model": str,
+    "foto_kontrol_sayisi": int, "claude_model": str, "ai_saglayici": str, "gemini_model": str, "ai_ek_kurallar": str,
 }
 
 VARSAYILAN = {
@@ -583,6 +583,9 @@ SAYFA = r"""<!DOCTYPE html>
   <div class="blok" id="gemini_kutu"><label class="baslik" for="gemini_api_key">Gemini API anahtari</label><input type="password" id="gemini_api_key" autocomplete="off">
     <p class="not">aistudio.google.com/apikey adresinden ucretsiz alinir.</p></div>
   <div class="blok" id="claude_kutu"><label class="baslik" for="anthropic_api_key">Anthropic API anahtari</label><input type="password" id="anthropic_api_key" autocomplete="off"></div>
+  <div class="blok"><label class="baslik" for="ai_ek_kurallar">Yapay zekaya ek kurallarin (Turkce yazabilirsin)</label>
+    <textarea id="ai_ek_kurallar" placeholder="ornek: Subaru'larda kafa contasi sorusu sor. 2 kapili arabalara 1 puan dusur. Manuel vites arti puan."></textarea>
+    <p class="not">Yapay zeka zaten sunlari uyguluyor: fiyat/yil/mil aralikin, sectigin modeller, eleme ve uyari kelimelerin, motor/sanziman sorunu olani gecme, cerceve pasi olani gecme, bayi ve curbstoner isaretleri, hedef karin. Aciklamasi olmayan ilan en fazla 4 puan alir, cok kisa aciklama 2 puan duser.</p></div>
   <details><summary>Ayrintilar</summary>
     <div class="izgara blok">
       <div><label class="baslik">En az puan</label><input type="number" inputmode="numeric" id="ai_min_puan" min="1" max="10"></div>
@@ -633,7 +636,7 @@ const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mer
 const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil"];
 const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
-const YAZI = ["claude_model","gemini_model","merkez_zip"];
+const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar"];
 let saglayici = "gemini";
 const $ = id => document.getElementById(id);
 const kucuk = s => s.toLowerCase();
