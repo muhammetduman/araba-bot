@@ -125,7 +125,7 @@ def veritabani_ac():
     )""")
     sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
     for sutun, tip in (("aciklama", "TEXT"), ("puan", "INTEGER"), ("mil", "INTEGER"), ("yil", "INTEGER"),
-                       ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT")):
+                       ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT"), ("yorum", "TEXT")):
         if sutun not in sutunlar:   # eski veritabanina yeni sutun ekle
             db.execute(f"ALTER TABLE ilanlar ADD COLUMN {sutun} {tip}")
     db.execute("CREATE TABLE IF NOT EXISTS meta (anahtar TEXT PRIMARY KEY, deger TEXT)")
@@ -156,13 +156,13 @@ def ilan_kaydet(db, ilan, gonderildi, sebep):
     yil = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", ilan.get("baslik") or "")
     db.execute("""INSERT OR REPLACE INTO ilanlar
         (id, kaynak, baslik, fiyat, konum, link, telefon, ilk_gorulme, son_gorulme, gonderildi, elenme_sebebi,
-         aciklama, puan, mil, yil, foto, ozet, degerlendirme)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+         aciklama, puan, mil, yil, foto, ozet, degerlendirme, yorum)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (ilan["id"], ilan["kaynak"], ilan["baslik"], ilan["fiyat"], ilan["konum"],
          ilan["link"], ilan.get("telefon"), eski[0] if eski else simdi, simdi, int(gonderildi), sebep,
          ((ilan.get("aciklama") or "") + " || " + (ilan.get("ozellikler") or "")).strip(" |"),
          puan, ilan.get("mil"), int(yil.group(1)) if yil else None,
-         (ilan.get("fotolar") or [None])[0], ozet, degerlendirme))
+         (ilan.get("fotolar") or [None])[0], ozet, degerlendirme, ilan.get("yorum")))
     db.commit()
 
 
@@ -546,6 +546,16 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
         f"🚗 {ilan['baslik']}",
         f"💵 {'$' + format(ilan['fiyat'], ',') if ilan['fiyat'] is not None else 'fiyat yazmiyor (ihale olabilir)'}   📍 {ilan['konum'] or '-'}   ({ilan['kaynak']})",
     ]
+    satirlar.extend(yorum_satirlari(ilan, artilar, uyarilar))
+    if ilan.get("aciklama"):
+        satirlar.append("\n" + ilan["aciklama"][:500] + ("..." if len(ilan["aciklama"]) > 500 else ""))
+    satirlar.append("\n" + ilan["link"])
+    return "\n".join(satirlar)
+
+
+def yorum_satirlari(ilan, artilar, uyarilar):
+    """Telegram mesajindaki degerlendirme kismi (panelde de ilanin altinda gosterilir)."""
+    satirlar = []
     if ilan.get("mil"):
         satirlar.append(f"🛣️ {ilan['mil']:,} mil")
     if ilan.get("ozellikler"):
@@ -566,10 +576,7 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
         satirlar.append("✅ " + ", ".join(artilar))
     for u in uyarilar:
         satirlar.append("⚠️ " + u)
-    if ilan.get("aciklama"):
-        satirlar.append("\n" + ilan["aciklama"][:500] + ("..." if len(ilan["aciklama"]) > 500 else ""))
-    satirlar.append("\n" + ilan["link"])
-    return "\n".join(satirlar)
+    return satirlar
 
 
 # ---------------------------------------------------------------- ana dongu
@@ -725,6 +732,7 @@ def bir_tur(ayar, db, ilk_tur):
                     aciklama_var = bool((ilan.get("aciklama") or "").strip())
                     if aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
                         gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
+            ilan["yorum"] = "\n".join(yorum_satirlari(ilan, artilar, uyarilar))
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder and yeniden:
                 uygunlar.append(ilan)   # bastan taramada tek tek gonderme, sonda ozet

@@ -247,7 +247,7 @@ def ilanlari_listele(sorgu):
     try:
         sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
         alanlar = [c for c in ("id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
-                               "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme")
+                               "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum")
                    if c in sutunlar]
         sirala = SIRALAMA.get(al("sirala", "yeni"), SIRALAMA["yeni"])
         if "puan" not in sutunlar:
@@ -372,6 +372,9 @@ SAYFA = r"""<!DOCTYPE html>
   .ilan a.baslik-bag { color:var(--yazi); font-weight:600; text-decoration:none; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .ilan .fiyat { font-weight:700; } .ilan .bilgi { color:var(--soluk); font-size:13px; }
   .ilan .neden { font-size:13px; margin-top:2px; color:var(--soluk); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .yorum { white-space:pre-wrap; font-size:13px; line-height:1.5; margin-top:6px; padding:8px 10px; background:var(--alan); border-radius:8px; max-height:4.6em; overflow:hidden; cursor:pointer; position:relative; }
+  .yorum.acik { max-height:none; }
+  .yorum:not(.acik)::after { content:"devami ▾"; position:absolute; right:8px; bottom:4px; font-size:12px; color:var(--ana); background:var(--alan); padding-left:6px; }
   .rozet { display:inline-block; min-width:42px; text-align:center; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; margin-right:6px; }
   .rozet.y { background:#dcfce7; color:#166534; } .rozet.o { background:#fef3c7; color:#92400e; } .rozet.d { background:#fee2e2; color:#991b1b; } .rozet.n { background:var(--alan); color:var(--soluk); }
   .ozet-satir { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:12px 0 4px; color:var(--soluk); font-size:14px; }
@@ -726,11 +729,12 @@ async function ilanlariGetir(bastan) {
     d.ilanlar.forEach(i => {
       const el = document.createElement("div"); el.className = "ilan";
       const bilgi = [i.fiyat ? "$" + i.fiyat.toLocaleString() : "fiyat yok", i.mil ? Math.round(i.mil / 1000) + "k mil" : "", i.konum, (i.kaynak || "").replace(/ \(.*\)/, ""), tarih(i.ilk_gorulme)].filter(Boolean);
-      const neden = i.gonderildi ? (i.ozet || "") : (i.elenme_sebebi || "");
       el.innerHTML = (i.foto ? `<img loading="lazy" referrerpolicy="no-referrer" src="${kacis(i.foto)}" alt="">` : '<div class="resimsiz">🚗</div>') +
         `<div class="govde"><a class="baslik-bag" href="${kacis(i.link)}" target="_blank" rel="noopener noreferrer">${rozet(i.puan)}${kacis(i.baslik)}</a>
          <div class="bilgi"><span class="fiyat">${kacis(bilgi[0])}</span> · ${kacis(bilgi.slice(1).join(" · "))}</div>
-         ${neden ? `<div class="neden">${i.gonderildi ? "" : "❌ "}${kacis(neden)}</div>` : ""}</div>`;
+         ${!i.gonderildi && i.elenme_sebebi ? `<div class="neden">❌ ${kacis(i.elenme_sebebi)}</div>` : ""}
+         ${i.yorum ? `<div class="yorum">${kacis(i.yorum)}</div>` : (i.gonderildi && i.ozet ? `<div class="neden">${kacis(i.ozet)}</div>` : "")}</div>`;
+      const y = el.querySelector(".yorum"); if (y) y.onclick = () => y.classList.toggle("acik");
       const img = el.querySelector("img"); if (img) img.onerror = () => { img.outerHTML = '<div class="resimsiz">🚗</div>'; };
       liste.appendChild(el);
     });

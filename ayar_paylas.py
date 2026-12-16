@@ -30,7 +30,7 @@ def anahtar(ayar):
 
 
 ILAN_SUTUNLARI = ["id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
-                  "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme"]
+                  "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum"]
 
 
 def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
