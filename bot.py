@@ -137,9 +137,9 @@ def ilan_biliniyor_mu(db, ilan_id):
     return db.execute("SELECT 1 FROM ilanlar WHERE id=?", (ilan_id,)).fetchone() is not None
 
 
-def son_gorulmeyi_guncelle(db, ilan_id, fiyat):
-    db.execute("UPDATE ilanlar SET son_gorulme=?, fiyat=COALESCE(?, fiyat) WHERE id=?",
-               (datetime.now().isoformat(timespec="seconds"), fiyat, ilan_id))
+def son_gorulmeyi_guncelle(db, ilan_id, fiyat, foto=None):
+    db.execute("UPDATE ilanlar SET son_gorulme=?, fiyat=COALESCE(?, fiyat), foto=COALESCE(foto, ?) WHERE id=?",
+               (datetime.now().isoformat(timespec="seconds"), fiyat, foto, ilan_id))
 
 
 def ilan_kaydet(db, ilan, gonderildi, sebep):
@@ -207,8 +207,22 @@ def craigslist_ara(bolge, ayar):
     cevap.raise_for_status()
     sayfa = BeautifulSoup(cevap.text, "html.parser")
 
+    # arama sayfasindaki yapilandirilmis veride her ilanin kucuk fotograflari var (panelde gostermek icin)
+    ld_fotolar, ld_sira = {}, []
+    ld = sayfa.find("script", id="ld_searchpage_results")
+    if ld and ld.string:
+        try:
+            for oge in json.loads(ld.string).get("itemListElement", []):
+                urun = oge.get("item") or {}
+                resim = urun.get("image") or []
+                resim = [resim] if isinstance(resim, str) else resim
+                ld_sira.append((urun.get("name", "").strip(), resim))
+                ld_fotolar.setdefault(urun.get("name", "").strip(), resim)
+        except (ValueError, AttributeError):
+            pass
+
     ilanlar = []
-    for li in sayfa.select("li.cl-static-search-result"):
+    for sira, li in enumerate(sayfa.select("li.cl-static-search-result")):
         a = li.find("a", href=True)
         if not a:
             continue
@@ -228,6 +242,11 @@ def craigslist_ara(bolge, ayar):
             "konum": konum_el.get_text(strip=True) if konum_el else "",
             "link": link,
         })
+        baslik = ilanlar[-1]["baslik"]
+        if sira < len(ld_sira) and ld_sira[sira][0] == baslik:
+            ilanlar[-1]["fotolar"] = list(ld_sira[sira][1])
+        elif baslik in ld_fotolar:
+            ilanlar[-1]["fotolar"] = list(ld_fotolar[baslik])
     if not ilanlar:
         # ne geldigini gorebilmek icin sayfayi kaydet
         (KLASOR / f"debug_{bolge}.html").write_text(cevap.text, encoding="utf-8")
@@ -302,9 +321,9 @@ def json_icinde_ara(o, kosul):
 def offerup_ara(ayar):
     sehir = ayar.get("offerup_sehir", "portland-me")
     params = {
-        # OfferUp sadece belirli mesafeleri kabul ediyor, istenene en yakin buyuk olani sec
-        "DISTANCE": next((d for d in (5, 25, 30, 80, 100, 200, 1500)
-                          if d >= int(ayar.get("offerup_yaricap_mil", 200))), 1500),
+        # OfferUp sadece belirli mesafeleri kabul ediyor: istenene en yakin olani sec (220 -> 200, 1500 degil)
+        "DISTANCE": min((5, 25, 30, 80, 100, 200, 1500),
+                        key=lambda d: (abs(d - int(ayar.get("offerup_yaricap_mil", 200))), -d)),
         "SORT": "-posted",
         "PRICE_MIN": ayar["min_fiyat"],
         "PRICE_MAX": ayar["max_fiyat"],
@@ -637,7 +656,7 @@ def bir_tur(ayar, db, ilk_tur):
 
         for ilan in ilanlar:
             if ilan_biliniyor_mu(db, ilan["id"]) and not yeniden:
-                son_gorulmeyi_guncelle(db, ilan["id"], ilan["fiyat"])
+                son_gorulmeyi_guncelle(db, ilan["id"], ilan["fiyat"], (ilan.get("fotolar") or [None])[0])
                 continue
             if yeniden:
                 bakilan += 1
