@@ -56,8 +56,14 @@ def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
                 for r in satirlar:
                     if not str(r.get("id", "")).startswith("ou-"):
                         continue   # sadece OfferUp ilanlarini kabul et
-                    db.execute(f"INSERT OR REPLACE INTO ilanlar ({', '.join(ILAN_SUTUNLARI)}) "
-                               f"VALUES ({', '.join('?' * len(ILAN_SUTUNLARI))})",
+                    # elle puanlanan ilanin puani/yorumu bilgisayardan gelen veriyle ezilmesin
+                    guncelle = ", ".join(
+                        f"{k}=excluded.{k}" if k not in ("puan", "ozet", "yorum", "degerlendirme") else
+                        f"{k}=CASE WHEN ilanlar.degerlendirme LIKE 'elle%' THEN ilanlar.{k} ELSE excluded.{k} END"
+                        for k in ILAN_SUTUNLARI if k != "id")
+                    db.execute(f"INSERT INTO ilanlar ({', '.join(ILAN_SUTUNLARI)}) "
+                               f"VALUES ({', '.join('?' * len(ILAN_SUTUNLARI))}) "
+                               f"ON CONFLICT(id) DO UPDATE SET {guncelle}",
                                [r.get(k) for k in ILAN_SUTUNLARI])
                     n += 1
                 db.commit()

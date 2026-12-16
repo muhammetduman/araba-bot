@@ -14,6 +14,7 @@ Telegram token, chat id ve sifrelere panel dokunmaz.
 """
 import hashlib
 import json
+import re
 import secrets
 import sys
 import threading
@@ -260,6 +261,75 @@ def ilanlari_listele(sorgu):
     return {"ilanlar": [dict(zip(alanlar, r)) for r in satirlar], "toplam": toplam}
 
 
+def ilan_puanla(ilan_id=None, link=None, aciklama=""):
+    """Bir ilani elle puanlatir (OfferUp gibi aciklamasi okunamayan ilanlar icin).
+    Yapistirilan aciklama + baslik/fiyat/mil/kucuk foto Gemini'ye gider; olmazsa ucretsiz kural puani.
+    Sonucu veritabanina yazar, (puan, yorum, baslik, kaydedildi_mi) dondurur."""
+    import sqlite3
+    import ai_degerlendir
+    import kural_puan
+    if not VERITABANI.exists():
+        raise ValueError("Veritabani yok")
+    db = sqlite3.connect(VERITABANI, timeout=30)
+    try:
+        if ilan_id:
+            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama FROM ilanlar WHERE id=?",
+                           (ilan_id,)).fetchone()
+        else:
+            temiz = (link or "").split("?")[0].rstrip("/")
+            r = db.execute("SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama FROM ilanlar "
+                           "WHERE link=? OR link LIKE ? ORDER BY son_gorulme DESC LIMIT 1",
+                           (temiz, "%" + temiz.rsplit("/", 1)[-1])).fetchone()
+        if not r:
+            if not (aciklama or "").strip() or ilan_id:
+                raise ValueError("Bu ilan botun listesinde yok. Linkin arkasina ilanin basligini ve aciklamasini "
+                                 "yapistirirsan yine de puanlarim (Facebook ilanlari icin de olur).")
+            # listede olmayan ilan (Facebook vb.): yapistirilan metinle puanla, kaydetme
+            ilk_satir = aciklama.strip().splitlines()[0][:120]
+            fiyat_m = re.search(r"\$\s?([\d,]{3,7})", aciklama)
+            r = (None, "elle", ilk_satir, int(fiyat_m.group(1).replace(",", "")) if fiyat_m else None,
+                 "", link, None, None, "")
+        id_, kaynak, baslik, fiyat, konum, link_, mil, foto, eski_aciklama = r
+        aciklama = (aciklama or "").strip()[:6000]
+        if not aciklama and eski_aciklama and eski_aciklama.strip(" |"):
+            aciklama = eski_aciklama.split(" || ")[0]
+        ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum, "link": link_,
+                "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else []}
+        uyarilar = [] if aciklama else ["aciklama verilmedi, sadece baslik/fiyat/mil/fotografa gore"]
+        ayar = oku()
+        ayar["ai_aktif"] = True
+        satirlar, notlar = [], []
+        ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, lambda m: notlar.append(m.strip()))
+        if ai:
+            puan, ozet, tur = ai["puan"], ai.get("gerekce"), "elle (yapay zeka)"
+            satirlar = ai_degerlendir.mesaj_ekleri(ai)
+            if ai.get("karar") == "ele":
+                satirlar.insert(0, "🚫 Yapay zeka: alinmaya degmez")
+            if ai.get("galeri_isareti_fotoda"):
+                satirlar.append("⚠️ fotografta galeri/bayi isareti olabilir")
+        else:
+            p, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+            puan, tur = p, "elle (kural)"
+            ozet = "; ".join(x for x in (arti and "+ " + ", ".join(arti[:4]), eksi and "- " + ", ".join(eksi[:4])) if x)
+            satirlar = [f"📊 Puan {p}/10 (ucretsiz puanlama)"]
+            if arti:
+                satirlar.append("👍 " + ", ".join(arti))
+            if eksi:
+                satirlar.append("👎 " + ", ".join(eksi))
+            if notlar:
+                satirlar.append("ℹ️ Yapay zeka kullanilamadi: " + notlar[-1])
+        satirlar += ["⚠️ " + u for u in uyarilar]
+        yorum = "\n".join(satirlar)
+        if id_ is None:
+            return puan, yorum, baslik, False
+        db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme=?, aciklama=CASE WHEN ?<>'' THEN ? ELSE aciklama END "
+                   "WHERE id=?", (puan, ozet, yorum, tur, aciklama, aciklama, id_))
+        db.commit()
+        return puan, yorum, baslik, True
+    finally:
+        db.close()
+
+
 def yeniden_tarama_iste():
     """'Bastan tara' istegi: bot bir sonraki turda bulunan butun ilanlari yeni kurallara gore yeniden degerlendirir."""
     from datetime import datetime
@@ -375,6 +445,9 @@ SAYFA = r"""<!DOCTYPE html>
   .yorum { white-space:pre-wrap; font-size:13px; line-height:1.5; margin-top:6px; padding:8px 10px; background:var(--alan); border-radius:8px; max-height:4.6em; overflow:hidden; cursor:pointer; position:relative; }
   .yorum.acik { max-height:none; }
   .yorum:not(.acik)::after { content:"devami ▾"; position:absolute; right:8px; bottom:4px; font-size:12px; color:var(--ana); background:var(--alan); padding-left:6px; }
+  .puanla-bag { margin-top:6px; font-size:13px; padding:5px 12px; }
+  .puanla-kutu { margin-top:8px; } .puanla-kutu textarea { min-height:90px; font-size:14px; }
+  .puanla-kutu .satirlar { display:flex; gap:8px; align-items:center; margin-top:6px; } .puanla-kutu small { color:var(--soluk); }
   .rozet { display:inline-block; min-width:42px; text-align:center; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; margin-right:6px; }
   .rozet.y { background:#dcfce7; color:#166534; } .rozet.o { background:#fef3c7; color:#92400e; } .rozet.d { background:#fee2e2; color:#991b1b; } .rozet.n { background:var(--alan); color:var(--soluk); }
   .ozet-satir { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:12px 0 4px; color:var(--soluk); font-size:14px; }
@@ -734,6 +807,10 @@ async function ilanlariGetir(bastan) {
          <div class="bilgi"><span class="fiyat">${kacis(bilgi[0])}</span> · ${kacis(bilgi.slice(1).join(" · "))}</div>
          ${!i.gonderildi && i.elenme_sebebi ? `<div class="neden">❌ ${kacis(i.elenme_sebebi)}</div>` : ""}
          ${i.yorum ? `<div class="yorum">${kacis(i.yorum)}</div>` : (i.gonderildi && i.ozet ? `<div class="neden">${kacis(i.ozet)}</div>` : "")}</div>`;
+      const pb = document.createElement("button"); pb.type = "button"; pb.className = "ikincil puanla-bag";
+      pb.textContent = i.yorum ? "Tekrar puanla" : "Puanla";
+      pb.onclick = () => puanlaAc(el, i, pb);
+      el.querySelector(".govde").appendChild(pb);
       const y = el.querySelector(".yorum"); if (y) y.onclick = () => y.classList.toggle("acik");
       const img = el.querySelector("img"); if (img) img.onerror = () => { img.outerHTML = '<div class="resimsiz">🚗</div>'; };
       liste.appendChild(el);
@@ -741,6 +818,30 @@ async function ilanlariGetir(bastan) {
     ilanSayfa++;
     $("daha").hidden = ilanSayfa * 60 >= d.toplam;
   } finally { ilanYukleniyor = false; }
+}
+function puanlaAc(el, i, pb) {
+  let k = el.querySelector(".puanla-kutu");
+  if (k) { k.remove(); return; }
+  k = document.createElement("div"); k.className = "puanla-kutu";
+  k.innerHTML = `<textarea placeholder="Istersen ilanin aciklamasini buraya yapistir (OfferUp'ta ilani ac, aciklamayi kopyala). Bos birakirsan baslik, fiyat, mil ve fotografa gore puanlar."></textarea>
+    <div class="satirlar"><button class="dugme" type="button" style="padding:8px 18px">Gonder</button><small></small></div>`;
+  pb.after(k);
+  const bt = k.querySelector("button"), not = k.querySelector("small");
+  bt.onclick = async () => {
+    bt.disabled = true; not.textContent = "Degerlendiriliyor (10-30 saniye)...";
+    try {
+      const r = await (await fetch("puanla", {method:"POST", headers:{"Content-Type":"application/json"},
+                                              body: JSON.stringify({id: i.id, aciklama: k.querySelector("textarea").value})})).json();
+      if (!r.ok) { not.textContent = r.hata; bt.disabled = false; return; }
+      i.puan = r.puan; i.yorum = r.yorum;
+      el.querySelector(".rozet").outerHTML = rozet(r.puan);
+      let y = el.querySelector(".yorum");
+      if (!y) { y = document.createElement("div"); y.className = "yorum"; y.onclick = () => y.classList.toggle("acik"); pb.before(y); }
+      y.textContent = r.yorum; y.classList.add("acik");
+      k.remove(); pb.textContent = "Tekrar puanla";
+    } catch (e) { not.textContent = "Baglanti hatasi, tekrar dene."; bt.disabled = false; }
+  };
+  k.querySelector("textarea").focus();
 }
 ["f_durum","f_sirala","f_kaynak","f_gun"].forEach(id => $(id).onchange = () => ilanlariGetir(true));
 let araZaman; $("f_q").oninput = () => { clearTimeout(araZaman); araZaman = setTimeout(() => ilanlariGetir(true), 300); };
@@ -860,6 +961,14 @@ class Isleyici(BaseHTTPRequestHandler):
                     d.pop(_ozet_al(c[CEREZ].value), None)
                     _oturumlari_yaz(d)
             return self._gonder(200, "{}", basliklar=[("Set-Cookie", f"{CEREZ}=; Path=/; Max-Age=0; Secure; HttpOnly")])
+        if yol == "/puanla":
+            try:
+                uzunluk = int(self.headers.get("Content-Length", 0))
+                gelen = json.loads(self.rfile.read(min(uzunluk, 100_000)) or b"{}")
+                puan, yorum, _, _ = ilan_puanla(ilan_id=str(gelen.get("id", "")), aciklama=str(gelen.get("aciklama", "")))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._gonder(200, json.dumps({"ok": False, "hata": str(e)}, ensure_ascii=False))
+            return self._gonder(200, json.dumps({"ok": True, "puan": puan, "yorum": yorum}, ensure_ascii=False))
         if yol == "/yeniden":
             yeniden_tarama_iste()
             return self._gonder(200, json.dumps({"ok": True}))

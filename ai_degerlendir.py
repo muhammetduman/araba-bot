@@ -277,7 +277,8 @@ def mesaj_ekleri(sonuc):
     if sonuc.get("tahmini_tamir_maliyeti"):
         ilk.append(f"tamir ${sonuc['tahmini_tamir_maliyeti']:,}")
     if sonuc.get("tahmini_net_kar"):
-        ilk.append(f"net kar ~${sonuc['tahmini_net_kar']:,}")
+        kar = sonuc["tahmini_net_kar"]
+        ilk.append(f"net kar ~{'-' if kar < 0 else ''}${abs(kar):,}")
     satirlar = [
         " · ".join(ilk),
         f"🔧 Motor/sanziman riski: {sonuc['motor_sanziman_riski']} · satici: {sonuc['satici_tipi']}"

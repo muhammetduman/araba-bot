@@ -43,6 +43,7 @@ YARDIM = """Komutlar:
 /kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
 /tara - beklemeden hemen tarar
+/puan <link> <aciklama> - OfferUp ilanini aciklamasiyla puanlat
 /yeniden - butun siteleri bastan tarar, ilanlari yeni kurallara gore yeniden degerlendirir
 /craigslist dur  veya  /craigslist basla
 /offerup dur  veya  /offerup basla (OfferUp bilgisayarinda calisir)
@@ -134,6 +135,15 @@ def komutu_isle(metin, durum_fn):
             return ("🔑 Ayar paneline giris linkin (10 dakika gecerli, tek kullanimlik):\n" + link +
                     "\n\nHangi cihazda acarsan o cihazda 30 gun girisli kalir. Linki kimseyle paylasma."
                     "\nButun cihazlardan cikmak icin: /panel kapat")
+        if komut == "/puan" and arg:
+            link, aciklama = arg[0], " ".join(metin.strip().split(None, 2)[2:])
+            if not link.startswith("http"):
+                return "Kullanim: /puan <ilan linki> <aciklamayi buraya yapistir>"
+            try:
+                puan, yorum, baslik, kaydedildi = panel.ilan_puanla(link=link, aciklama=aciklama)
+            except ValueError as e:
+                return "❌ " + str(e)
+            return f"🚗 {baslik}\n{yorum}" + ("\n\n(Panelde de bu ilanin altina kaydedildi.)" if kaydedildi else "")
         if komut == "/yeniden":
             panel.yeniden_tarama_iste()
             return ("🔄 Bastan tarama istendi. Bulunan butun ilanlar yeni kurallara gore yeniden degerlendirilecek. "
