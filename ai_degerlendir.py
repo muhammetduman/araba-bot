@@ -42,6 +42,17 @@ Description quality matters (the buyer's own rule):
 - Detailed, specific descriptions (maintenance done, known issues stated honestly, reason for selling)
   are a good sign of a real owner: raise puan.
 
+Scoring guide for "puan" (follow it the same way every time, so the same listing always gets
+the same score):
+- Start at 6.
+- +1 one owner or real reason for selling; +1 maintenance records or recent work listed;
+  +1 detailed, honest description; +1 price clearly below market (room for the profit target).
+- -1 price at or above market; -2 check engine light or vague "needs work"; -2 short description;
+  -1 high miles for the year; -2 visible body damage or heavy surface rust.
+- Caps: no description -> at most 4; dealer or curbstoner -> at most 3; engine/transmission
+  problem, frame rust, salvage/rebuilt title -> at most 2.
+- Clamp to 1-10. karar is "gonder" only when puan is 6 or more and no cap applied.
+
 Estimate resale value from your general knowledge of private-party prices for that year, make,
 model and mileage in New England. Say so when you are unsure. Be strict: send only listings
 that are worth the buyer's time. Write "gerekce" in Turkish, two short sentences.

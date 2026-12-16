@@ -332,9 +332,20 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, lambda m: notlar.append(m.strip()))
             satir_on = []
         if ai:
-            puan, ozet, tur = ai["puan"], ai.get("gerekce"), "elle (yapay zeka)"
-            satirlar = satir_on + ai_degerlendir.mesaj_ekleri(ai)
-            if ai.get("karar") == "ele":
+            ilan["aciklama"] = aciklama
+            kp, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+            erisilemez = not aciklama
+            puan, fark = kural_puan.birlestir(ai["puan"], kp, erisilemez)
+            ozet, tur = ai.get("gerekce"), "elle (yapay zeka + bot)"
+            satirlar = [f"⭐ Ortak puan {puan}/10  (yapay zeka {ai['puan']}" + ("" if erisilemez else f", bot {kp}") + ")"
+                        + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if fark else "")]
+            satirlar += satir_on + ai_degerlendir.mesaj_ekleri(ai)
+            if not erisilemez:
+                if arti:
+                    satirlar.append("📊 Bot 👍 " + ", ".join(arti))
+                if eksi:
+                    satirlar.append("📊 Bot 👎 " + ", ".join(eksi))
+            if ai.get("karar") == "ele" and ai["puan"] <= 3:
                 satirlar.insert(0, "🚫 Yapay zeka: alinmaya degmez")
             if ai.get("galeri_isareti_fotoda"):
                 satirlar.append("⚠️ fotografta galeri/bayi isareti olabilir")

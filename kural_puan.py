@@ -93,3 +93,17 @@ def puanla(ilan, uyarilar):
             puan -= 1
 
     return max(1, min(10, round(puan))), artilar, eksiler
+
+
+def birlestir(ai_puan, kural, aciklama_erisilemez=False):
+    """Yapay zeka puani ile botun kural puanini tek 'ortak' puana cevirir.
+    (ortak, fark_buyuk_mu) dondurur. Aciklama okunamadiysa kural puani anlamsiz, sadece yapay zeka sayilir."""
+    if ai_puan is None:
+        return (kural, False) if kural is not None else (None, False)
+    if kural is None or aciklama_erisilemez:
+        return ai_puan, False
+    ortak = round((ai_puan + kural) / 2)
+    # kesin kurallar (bayi/curbstoner/motor) yapay zekada 3 ve altina iner; ortalama bunu yukari cekmesin
+    if ai_puan <= 3:
+        ortak = min(ortak, ai_puan)
+    return max(1, min(10, ortak)), abs(ai_puan - kural) >= 3

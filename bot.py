@@ -147,7 +147,7 @@ def ilan_kaydet(db, ilan, gonderildi, sebep):
     eski = db.execute("SELECT ilk_gorulme FROM ilanlar WHERE id=?", (ilan["id"],)).fetchone()
     puan, ozet, degerlendirme = None, None, None
     if ilan.get("ai"):
-        puan, ozet, degerlendirme = ilan["ai"].get("puan"), ilan["ai"].get("gerekce"), "yapay zeka"
+        puan, ozet, degerlendirme = ilan.get("ortak") or ilan["ai"].get("puan"), ilan["ai"].get("gerekce"), "yapay zeka + bot"
     elif ilan.get("kural"):
         p, arti, eksi = ilan["kural"]
         puan, degerlendirme = p, "kural"
@@ -562,8 +562,19 @@ def yorum_satirlari(ilan, artilar, uyarilar):
         satirlar.append(f"ℹ️ {ilan['ozellikler'][:300]}")
     if ilan.get("satici"):
         satirlar.append(f"👤 Satici: {ilan['satici']}")
+    if ilan.get("ai") and ilan.get("ortak") is not None:
+        k = ilan.get("kural")
+        satirlar.append(f"⭐ Ortak puan {ilan['ortak']}/10  (yapay zeka {ilan['ai']['puan']}"
+                        + (f", bot {k[0]}" if k and not ilan.get("aciklama_erisilemez") else "") + ")"
+                        + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if ilan.get("fark_buyuk") else ""))
     if ilan.get("ai"):
         satirlar.extend(ai_degerlendir.mesaj_ekleri(ilan["ai"]))
+        if ilan.get("kural") and not ilan.get("aciklama_erisilemez"):
+            _, arti, eksi = ilan["kural"]
+            if arti:
+                satirlar.append("📊 Bot 👍 " + ", ".join(arti))
+            if eksi:
+                satirlar.append("📊 Bot 👎 " + ", ".join(eksi))
     elif ilan.get("kural"):
         puan, arti, eksi = ilan["kural"]
         satirlar.append(f"📊 Puan {puan}/10"
@@ -718,22 +729,25 @@ def bir_tur(ayar, db, ilk_tur):
             if gonder and detay_okunamadi:
                 uyarilar.append("ilan aciklamasi okunamadi, filtre sadece basliga bakti")
             if gonder:
-                # yapay zeka ilani okuyup karar verir; sadece "gonder" dedikleri gider
+                # hem botun kural puani hem (aciksa) yapay zeka puani hesaplanir, ikisinden ortak puan cikar
+                puan, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+                ilan["kural"] = (puan, arti, eksi)
                 ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
+                aciklama_var = bool((ilan.get("aciklama") or "").strip())
                 if ai:
                     ilan["ai"] = ai
+                    ortak, fark = kural_puan.birlestir(ai["puan"], puan, ilan.get("aciklama_erisilemez"))
+                    ilan["ortak"], ilan["fark_buyuk"] = ortak, fark
                     min_puan = int(ayar.get("ai_min_puan", 6))
-                    if ai["karar"] != "gonder" or ai["puan"] < min_puan:
+                    if ai["karar"] != "gonder" and ai["puan"] <= 3:
                         gonder, sebep = False, f"yapay zeka eledi ({ai['puan']}/10): {ai['gerekce']}"
+                    elif ortak < min_puan:
+                        gonder, sebep = False, (f"ortak puan dusuk ({ortak}/10, yapay zeka {ai['puan']}, "
+                                                f"bot {puan}): {ai['gerekce']}")
                     elif ai.get("galeri_isareti_fotoda"):
                         uyarilar.append("fotografta galeri/bayi isareti olabilir")
-                else:
-                    # ucretsiz kural puani: aciklamayi okuyup 1-10 puan verir
-                    puan, arti, eksi = kural_puan.puanla(ilan, uyarilar)
-                    ilan["kural"] = (puan, arti, eksi)
-                    aciklama_var = bool((ilan.get("aciklama") or "").strip())
-                    if aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
-                        gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
+                elif aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
+                    gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
             ilan["yorum"] = "\n".join(yorum_satirlari(ilan, artilar, uyarilar))
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder and yeniden:
@@ -752,7 +766,7 @@ def bir_tur(ayar, db, ilk_tur):
     if yeniden:
         meta_yaz(db, "yeniden_tara_yapilan", ayar.get("yeniden_tara_iste"))
         def _puan(i):
-            return (i.get("ai") or {}).get("puan") or (i.get("kural") or (0,))[0] or 0
+            return i.get("ortak") or (i.get("ai") or {}).get("puan") or (i.get("kural") or (0,))[0] or 0
         uygunlar.sort(key=lambda i: (-_puan(i), i.get("fiyat") or 0))
         satirlar = [f"✅ {'OfferUp (ev bilgisayari) ' if PC_OFFERUP else ''}bastan tarama bitti: "
                     f"{bakilan} ilana bakildi, {len(uygunlar)} tanesi yeni kurallara uyuyor."]
