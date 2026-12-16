@@ -28,6 +28,7 @@ YARDIM = """Komutlar:
 /aralik 5 - kac dakikada bir baksin
 /ekle model civic - sadece bu marka/modeller gelsin (ornek: /ekle model toyota)
 /cikar model civic - listeden cikarir (liste bossa hepsi gelir)
+/temizle model - model listesini bosaltir (hepsi gelir)
 /cikar ele rust - listeden cikarir
    diger listeler: ele, sari, arti, curb, bolge  (/ekle ele salvage)
 /liste ele - bir listenin tamamini gosterir
@@ -96,6 +97,8 @@ def komutu_isle(metin, durum_fn):
             alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden",
                     "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif"}[komut]
             return _kaydet({alan: arg[0].lower() != "kapat"})
+        if komut == "/temizle" and len(arg) == 1 and arg[0].lower() in LISTELER:
+            return _kaydet({LISTELER[arg[0].lower()]: []})
         if komut == "/liste" and len(arg) == 1 and arg[0].lower() in LISTELER:
             liste = a.get(LISTELER[arg[0].lower()], [])
             return ", ".join(liste) if liste else "(bos)"
