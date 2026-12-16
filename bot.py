@@ -124,8 +124,11 @@ def veritabani_ac():
         elenme_sebebi TEXT
     )""")
     sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
-    if "aciklama" not in sutunlar:   # eski veritabanina yeni sutun ekle
-        db.execute("ALTER TABLE ilanlar ADD COLUMN aciklama TEXT")
+    for sutun, tip in (("aciklama", "TEXT"), ("puan", "INTEGER"), ("mil", "INTEGER"), ("yil", "INTEGER"),
+                       ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT")):
+        if sutun not in sutunlar:   # eski veritabanina yeni sutun ekle
+            db.execute(f"ALTER TABLE ilanlar ADD COLUMN {sutun} {tip}")
+    db.execute("CREATE TABLE IF NOT EXISTS meta (anahtar TEXT PRIMARY KEY, deger TEXT)")
     db.commit()
     return db
 
@@ -141,12 +144,35 @@ def son_gorulmeyi_guncelle(db, ilan_id, fiyat):
 
 def ilan_kaydet(db, ilan, gonderildi, sebep):
     simdi = datetime.now().isoformat(timespec="seconds")
+    eski = db.execute("SELECT ilk_gorulme FROM ilanlar WHERE id=?", (ilan["id"],)).fetchone()
+    puan, ozet, degerlendirme = None, None, None
+    if ilan.get("ai"):
+        puan, ozet, degerlendirme = ilan["ai"].get("puan"), ilan["ai"].get("gerekce"), "yapay zeka"
+    elif ilan.get("kural"):
+        p, arti, eksi = ilan["kural"]
+        puan, degerlendirme = p, "kural"
+        ozet = "; ".join(x for x in (", ".join(arti[:4]) and "+ " + ", ".join(arti[:4]),
+                                     ", ".join(eksi[:4]) and "- " + ", ".join(eksi[:4])) if x)
+    yil = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", ilan.get("baslik") or "")
     db.execute("""INSERT OR REPLACE INTO ilanlar
-        (id, kaynak, baslik, fiyat, konum, link, telefon, ilk_gorulme, son_gorulme, gonderildi, elenme_sebebi, aciklama)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (id, kaynak, baslik, fiyat, konum, link, telefon, ilk_gorulme, son_gorulme, gonderildi, elenme_sebebi,
+         aciklama, puan, mil, yil, foto, ozet, degerlendirme)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (ilan["id"], ilan["kaynak"], ilan["baslik"], ilan["fiyat"], ilan["konum"],
-         ilan["link"], ilan.get("telefon"), simdi, simdi, int(gonderildi), sebep,
-         ((ilan.get("aciklama") or "") + " || " + (ilan.get("ozellikler") or "")).strip(" |")))
+         ilan["link"], ilan.get("telefon"), eski[0] if eski else simdi, simdi, int(gonderildi), sebep,
+         ((ilan.get("aciklama") or "") + " || " + (ilan.get("ozellikler") or "")).strip(" |"),
+         puan, ilan.get("mil"), int(yil.group(1)) if yil else None,
+         (ilan.get("fotolar") or [None])[0], ozet, degerlendirme))
+    db.commit()
+
+
+def meta_oku(db, anahtar):
+    r = db.execute("SELECT deger FROM meta WHERE anahtar=?", (anahtar,)).fetchone()
+    return r[0] if r else None
+
+
+def meta_yaz(db, anahtar, deger):
+    db.execute("INSERT OR REPLACE INTO meta (anahtar, deger) VALUES (?,?)", (anahtar, str(deger)))
     db.commit()
 
 
@@ -196,7 +222,7 @@ def craigslist_ara(bolge, ayar):
         konum_el = li.select_one(".location")
         ilanlar.append({
             "id": "cl-" + m.group(1),
-            "kaynak": f"Craigslist ({bolge})",
+            "kaynak": "Craigslist" if ayar.get("craigslist_posta") else f"Craigslist ({bolge})",
             "baslik": (baslik_el.get_text(strip=True) if baslik_el else li.get("title", "")).strip(),
             "fiyat": fiyat_sayi(fiyat_el.get_text() if fiyat_el else ""),
             "konum": konum_el.get_text(strip=True) if konum_el else "",
@@ -533,6 +559,9 @@ def kaynaklar(ayar, db):
     """(ad, id oneki, arama fonksiyonu, detay fonksiyonu) listesi."""
     liste = []
     bolgeler = ayar.get("craigslist_bolgeleri", []) if ayar.get("craigslist_aktif", True) else []
+    if bolgeler and ayar.get("craigslist_posta"):
+        # zip + yaricap verilince Craigslist butun bolgeleri tek aramada tariyor, her bolgeyi ayri cekmeye gerek yok
+        bolgeler = [bolgeler[0]]
     for bolge in bolgeler:
         liste.append((f"craigslist {bolge}", "cl-", lambda b=bolge: craigslist_ara(b, ayar), craigslist_detay))
     # OfferUp sunucuyu engelliyor; varsayilan olarak sadece ev bilgisayarinda taranir
@@ -571,8 +600,26 @@ def durum_raporu(ayar, db):
     TUR_SAYACI.update(tur=0, yeni=0, gonderilen=0, hata=0, son_rapor=simdi)
 
 
+def yeniden_tarama_istendi_mi(ayar, db):
+    """Panelden ya da /yeniden ile 'bastan tara' istendiyse True (her istek bir kez calisir)."""
+    istek = str(ayar.get("yeniden_tara_iste") or "")
+    son = meta_oku(db, "yeniden_tara_yapilan")
+    if son is None:   # bu veritabani ilk kez goruyor: eski istegi calistirma, sadece kaydet
+        meta_yaz(db, "yeniden_tara_yapilan", istek)
+        return False
+    return bool(istek) and istek != son
+
+
 def bir_tur(ayar, db, ilk_tur):
     yeni = gonderilen = 0
+    yeniden = yeniden_tarama_istendi_mi(ayar, db)
+    uygunlar = []
+    bakilan = 0
+    if yeniden:
+        log("BASTAN TARAMA: bulunan butun ilanlar yeni kurallara gore yeniden degerlendirilecek (Telegram'a tek tek gonderilmez)")
+        telegram_gonder(ayar, ("🔄 OfferUp (ev bilgisayari): " if PC_OFFERUP else "🔄 ") +
+                        "Bastan tarama basladi. Bulunan butun ilanlar yeni kurallara gore yeniden degerlendiriliyor. "
+                        "Bitince ozet gonderecegim, hepsi panelde 'Ilanlar' sekmesinde olacak.")
     for ad, onek, ara, detay in kaynaklar(ayar, db):
         try:
             ilanlar = ara()
@@ -589,18 +636,21 @@ def bir_tur(ayar, db, ilk_tur):
             log(f"{ad}: ilk kez taraniyor, mevcut ilanlar kaydediliyor, sonraki turdan itibaren yeniler gelecek")
 
         for ilan in ilanlar:
-            if ilan_biliniyor_mu(db, ilan["id"]):
+            if ilan_biliniyor_mu(db, ilan["id"]) and not yeniden:
                 son_gorulmeyi_guncelle(db, ilan["id"], ilan["fiyat"])
                 continue
-            yeni += 1
+            if yeniden:
+                bakilan += 1
+            else:
+                yeni += 1
 
             # ilk calistirmada eski ilanlari sessizce kaydet, telefonu bombalamasin.
             # deneme modunda (--hepsi) en fazla DENEME_SINIRI mesaj gonder, gerisini sessizce kaydet.
-            if (kaynak_ilk and "--hepsi" not in sys.argv) or \
+            if (kaynak_ilk and "--hepsi" not in sys.argv and not yeniden) or \
                     ("--hepsi" in sys.argv and gonderilen >= DENEME_SINIRI):
                 ilan_kaydet(db, ilan, False, "ilk tur - eski ilan")
                 continue
-            if kaynak_gonderilen >= TUR_GONDERIM_SINIRI:
+            if kaynak_gonderilen >= TUR_GONDERIM_SINIRI and not yeniden:
                 ilan_kaydet(db, ilan, False, "tur siniri asildi")
                 kaynak_atlanan += 1
                 continue
@@ -657,7 +707,9 @@ def bir_tur(ayar, db, ilk_tur):
                     if aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
                         gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
             ilan_kaydet(db, ilan, gonder, sebep)
-            if gonder:
+            if gonder and yeniden:
+                uygunlar.append(ilan)   # bastan taramada tek tek gonderme, sonda ozet
+            elif gonder:
                 telegram_gonder(ayar, mesaj_hazirla(ilan, artilar, uyarilar))
                 gonderilen += 1
                 kaynak_gonderilen += 1
@@ -668,7 +720,21 @@ def bir_tur(ayar, db, ilk_tur):
                                   f"gonderdim, {kaynak_atlanan} tanesini atladim (genelde filtre degisince olur).")
         db.commit()
         time.sleep(3)
-    log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi gonderildi")
+    if yeniden:
+        meta_yaz(db, "yeniden_tara_yapilan", ayar.get("yeniden_tara_iste"))
+        def _puan(i):
+            return (i.get("ai") or {}).get("puan") or (i.get("kural") or (0,))[0] or 0
+        uygunlar.sort(key=lambda i: (-_puan(i), i.get("fiyat") or 0))
+        satirlar = [f"✅ {'OfferUp (ev bilgisayari) ' if PC_OFFERUP else ''}bastan tarama bitti: "
+                    f"{bakilan} ilana bakildi, {len(uygunlar)} tanesi yeni kurallara uyuyor."]
+        if uygunlar:
+            satirlar.append("\nEn iyileri:")
+            for i in uygunlar[:8]:
+                satirlar.append(f"• {_puan(i)}/10 · {i['baslik'][:45]} · "
+                                f"{'$' + format(i['fiyat'], ',') if i.get('fiyat') else 'fiyat yok'}\n  {i['link']}")
+        satirlar.append("\nHepsini siralayip gormek icin panelde 'Ilanlar' sekmesine bak (/panel).")
+        telegram_gonder(ayar, "\n".join(satirlar))
+    log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi gonderildi" + (f", bastan taramada {bakilan} ilan" if yeniden else ""))
     TUR_SAYACI["tur"] += 1
     TUR_SAYACI["son_tur"] = datetime.now()
     TUR_SAYACI["yeni"] += yeni
@@ -689,9 +755,13 @@ def bekle(ayar, saniye):
     bitis = time.time() + saniye
     while time.time() < bitis:
         time.sleep(min(30, max(1, bitis - time.time())))
-        yeni = ayar_paylas.sunucudan_al(dict(ayar), log).get("_tara")
+        gelen = ayar_paylas.sunucudan_al(dict(ayar), log)
+        yeni = gelen.get("_tara")
         if son is not None and yeni is not None and yeni != son:
             log("sunucudan /tara istegi geldi, hemen taraniyor")
+            return
+        if gelen.get("yeniden_tara_iste") and gelen.get("yeniden_tara_iste") != ayar.get("yeniden_tara_iste"):
+            log("sunucudan bastan tarama istegi geldi")
             return
 
 
@@ -719,7 +789,7 @@ def main():
         telegram_komut.dinlemeye_basla(log, durum)
         if ayar.get("ayar_paylas", True):
             import ayar_paylas
-            ayar_paylas.sunucuyu_baslat(ayarlari_oku, log)
+            ayar_paylas.sunucuyu_baslat(ayarlari_oku, log, VERITABANI)
         import panel
         panel.sunucuda_baslat(log)
 
@@ -736,6 +806,9 @@ def main():
             log(f"Beklenmeyen hata: {e}")
             TUR_SAYACI["hata"] += 1
         durum_raporu(ayar, db)
+        if PC_OFFERUP:
+            import ayar_paylas
+            ayar_paylas.ilanlari_sunucuya_gonder(ayar, db, log)
         ilk_tur = False
         if tek:
             break

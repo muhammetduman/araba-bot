@@ -20,7 +20,7 @@ PAYLASILAN = [
     "aranan_modeller", "elenecek_kelimeler", "sari_bayrak_kelimeler", "artı_kelimeler",
     "curbstoner_kelimeler", "kural_min_puan", "ai_min_puan", "hedef_net_kar", "tamir_tamponu",
     "offerup_sehir", "offerup_yaricap_mil", "offerup_aktif", "dealer_fiyat_ele", "_tara",
-    "merkez_zip", "merkez_lat", "merkez_lon", "merkez_ad", "merkez_slug", "merkez_yaricap_mil", "otomatik_bolge", "offerup_sehir_yedek",
+    "merkez_zip", "merkez_lat", "merkez_lon", "merkez_ad", "merkez_slug", "merkez_yaricap_mil", "otomatik_bolge", "offerup_sehir_yedek", "yeniden_tara_iste",
 ]
 
 
@@ -29,8 +29,47 @@ def anahtar(ayar):
     return hashlib.sha256(("araba-bot-ayar:" + token).encode()).hexdigest()
 
 
-def sunucuyu_baslat(ayar_oku, log):
+ILAN_SUTUNLARI = ["id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
+                  "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme"]
+
+
+def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
     class Isleyici(BaseHTTPRequestHandler):
+        def do_POST(self):
+            # bilgisayardaki OfferUp botu buldugu ilanlari buraya yollar, panelde hepsi birlikte gorunsun
+            a = ayar_oku()
+            if self.path != "/ilanlar" or not db_yolu or \
+                    not hmac.compare_digest(self.headers.get("X-Anahtar", ""), anahtar(a)):
+                self.send_response(404)
+                self.end_headers()
+                return
+            uzunluk = int(self.headers.get("Content-Length", 0) or 0)
+            if uzunluk > 5_000_000:
+                self.send_response(413)
+                self.end_headers()
+                return
+            try:
+                satirlar = json.loads(self.rfile.read(uzunluk))
+                import sqlite3
+                db = sqlite3.connect(db_yolu, timeout=30)
+                n = 0
+                for r in satirlar:
+                    if not str(r.get("id", "")).startswith("ou-"):
+                        continue   # sadece OfferUp ilanlarini kabul et
+                    db.execute(f"INSERT OR REPLACE INTO ilanlar ({', '.join(ILAN_SUTUNLARI)}) "
+                               f"VALUES ({', '.join('?' * len(ILAN_SUTUNLARI))})",
+                               [r.get(k) for k in ILAN_SUTUNLARI])
+                    n += 1
+                db.commit()
+                db.close()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(str(n).encode())
+            except Exception as e:
+                log(f"bilgisayardan gelen ilanlar kaydedilemedi: {e}")
+                self.send_response(400)
+                self.end_headers()
+
         def do_GET(self):
             a = ayar_oku()
             gelen = self.headers.get("X-Anahtar", "")
@@ -78,3 +117,25 @@ def sunucudan_al(ayar, log):
             log(f"sunucudan ayar alinamadi, bilgisayardaki ayarlar kullaniliyor ({e})")
             _son_hata["yazildi"] = True
     return ayar
+
+
+_son_gonderim = {"zaman": ""}
+
+
+def ilanlari_sunucuya_gonder(ayar, db, log):
+    """Bilgisayarda: son turdan beri degisen OfferUp ilanlarini sunucuya yollar (panelde gorunsunler)."""
+    adres = str(ayar.get("sunucu_adresi", "")).strip()
+    if not adres:
+        return
+    satirlar = db.execute(f"SELECT {', '.join(ILAN_SUTUNLARI)} FROM ilanlar WHERE son_gorulme >= ? "
+                          f"ORDER BY son_gorulme DESC LIMIT 2000", (_son_gonderim["zaman"],)).fetchall()
+    if not satirlar:
+        return
+    veri = [dict(zip(ILAN_SUTUNLARI, r)) for r in satirlar]
+    try:
+        r = requests.post(f"http://{adres}:{PORT}/ilanlar", headers={"X-Anahtar": anahtar(ayar)},
+                          data=json.dumps(veri, ensure_ascii=False).encode(), timeout=30)
+        r.raise_for_status()
+        _son_gonderim["zaman"] = max(v["son_gorulme"] or "" for v in veri)
+    except requests.RequestException as e:
+        log(f"ilanlar sunucuya gonderilemedi ({e})")

@@ -198,6 +198,78 @@ def giris_linki_uret(ayar):
     return f"{adres}/giris?t={token}"
 
 
+VERITABANI = KLASOR / "ilanlar.db"
+SIRALAMA = {
+    "yeni": "ilk_gorulme DESC",
+    "puan": "puan IS NULL, puan DESC, ilk_gorulme DESC",
+    "fiyat": "fiyat IS NULL, fiyat ASC",
+    "fiyat_azalan": "fiyat IS NULL, fiyat DESC",
+    "mil": "mil IS NULL, mil ASC",
+    "yil": "yil IS NULL, yil DESC",
+}
+
+
+def ilanlari_listele(sorgu):
+    """Panelin 'Ilanlar' sekmesi icin veritabanindan ilanlari ceker."""
+    import sqlite3
+    if not VERITABANI.exists():
+        return {"ilanlar": [], "toplam": 0}
+    al = lambda k, v="": (sorgu.get(k) or [v])[0]
+    kosul, deger = [], []
+    durum = al("durum", "uygun")
+    if durum == "uygun":
+        kosul.append("gonderildi=1")
+    elif durum == "elenen":
+        kosul.append("gonderildi=0 AND COALESCE(elenme_sebebi,'') NOT IN ('ilk tur - eski ilan','tur siniri asildi')")
+    kaynak = al("kaynak")
+    if kaynak == "craigslist":
+        kosul.append("id LIKE 'cl-%'")
+    elif kaynak == "offerup":
+        kosul.append("id LIKE 'ou-%'")
+    elif kaynak == "diger":
+        kosul.append("id NOT LIKE 'cl-%' AND id NOT LIKE 'ou-%'")
+    try:
+        gun = max(1, min(365, int(al("gun", "14"))))
+    except ValueError:
+        gun = 14
+    kosul.append("son_gorulme >= datetime('now', 'localtime', ?)")
+    deger.append(f"-{gun} days")
+    q = al("q").strip().lower()
+    if q:
+        kosul.append("lower(baslik) LIKE ?")
+        deger.append(f"%{q}%")
+    try:
+        sayfa = max(0, int(al("sayfa", "0")))
+    except ValueError:
+        sayfa = 0
+    nerede = " AND ".join(kosul) or "1=1"
+    db = sqlite3.connect(f"file:{VERITABANI}?mode=ro", uri=True, timeout=10)
+    try:
+        sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
+        alanlar = [c for c in ("id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
+                               "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme")
+                   if c in sutunlar]
+        sirala = SIRALAMA.get(al("sirala", "yeni"), SIRALAMA["yeni"])
+        if "puan" not in sutunlar:
+            sirala = SIRALAMA["yeni"]
+        toplam = db.execute(f"SELECT COUNT(*) FROM ilanlar WHERE {nerede}", deger).fetchone()[0]
+        satirlar = db.execute(f"SELECT {', '.join(alanlar)} FROM ilanlar WHERE {nerede} ORDER BY {sirala} "
+                              f"LIMIT 60 OFFSET ?", deger + [sayfa * 60]).fetchall()
+    finally:
+        db.close()
+    return {"ilanlar": [dict(zip(alanlar, r)) for r in satirlar], "toplam": toplam}
+
+
+def yeniden_tarama_iste():
+    """'Bastan tara' istegi: bot bir sonraki turda bulunan butun ilanlari yeni kurallara gore yeniden degerlendirir."""
+    from datetime import datetime
+    ayar = oku()
+    ayar["yeniden_tara_iste"] = datetime.now().isoformat(timespec="seconds")
+    yaz(ayar)
+    if "telegram_komut" in sys.modules:   # bot ayni programdaysa beklemeyi kes, hemen basla
+        sys.modules["telegram_komut"].TARA.set()
+
+
 def tum_oturumlari_kapat():
     _oturumlari_yaz({})
 
@@ -217,6 +289,7 @@ SAYFA = r"""<!DOCTYPE html>
     --bg:#0b1120; --kart:#131b2e; --yazi:#e8ecf4; --soluk:#94a0b8; --cizgi:#243049; --alan:#0f172a;
     --ana:#5b8cff; --ana-yumusak:#1a2747; --golge:none; } }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  [hidden] { display:none !important; }
   body { margin:0; font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif; background:var(--bg); color:var(--yazi); }
   header { position:sticky; top:0; z-index:5; background:#0f172a; color:#fff; padding:14px 16px calc(14px); }
   header .ic { max-width:880px; margin:0 auto; display:flex; align-items:center; gap:12px; }
@@ -287,13 +360,45 @@ SAYFA = r"""<!DOCTYPE html>
   .alt-cubuk .ic { max-width:880px; margin:0 auto; display:flex; align-items:center; gap:14px; }
   #durum { font-size:14px; color:var(--soluk); }
   #durum.iyi { color:var(--iyi); } #durum.kotu { color:var(--kotu); } #durum.degisti { color:var(--sari); }
+  .sekmeler { max-width:880px; margin:12px auto 0; display:flex; gap:6px; }
+  .sekme { flex:1; background:#1e293b; color:#cbd5e1; border:0; padding:9px; border-radius:10px; font-size:14px; }
+  .sekme.on { background:#fff; color:#0f172a; }
+  .araclar { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:8px; }
+  select { width:100%; padding:10px; border:1px solid var(--cizgi); border-radius:10px; background:var(--alan); color:var(--yazi); font:inherit; font-size:15px; }
+  .ilan { display:flex; gap:12px; padding:12px 0; border-top:1px solid var(--cizgi); }
+  .ilan:first-child { border-top:0; }
+  .ilan img, .ilan .resimsiz { width:96px; height:72px; border-radius:10px; object-fit:cover; flex:none; background:var(--alan); display:grid; place-items:center; color:var(--soluk); font-size:26px; }
+  .ilan .govde { flex:1; min-width:0; }
+  .ilan a.baslik-bag { color:var(--yazi); font-weight:600; text-decoration:none; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ilan .fiyat { font-weight:700; } .ilan .bilgi { color:var(--soluk); font-size:13px; }
+  .ilan .neden { font-size:13px; margin-top:2px; color:var(--soluk); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .rozet { display:inline-block; min-width:42px; text-align:center; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; margin-right:6px; }
+  .rozet.y { background:#dcfce7; color:#166534; } .rozet.o { background:#fef3c7; color:#92400e; } .rozet.d { background:#fee2e2; color:#991b1b; } .rozet.n { background:var(--alan); color:var(--soluk); }
+  .ozet-satir { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:12px 0 4px; color:var(--soluk); font-size:14px; }
   details summary { cursor:pointer; color:var(--ana); font-size:14px; font-weight:550; margin-top:12px; }
   .not { color:var(--soluk); font-size:13px; margin:8px 0 0; }
 </style></head>
 <body>
 <header><div class="ic"><div class="logo">🚗</div><div><h1>Araba botu</h1><p id="ust_ozet">Ayarlar yukleniyor...</p></div>
-  <button id="cikis" type="button" hidden>Cikis</button></div></header>
-<main>
+  <button id="cikis" type="button" hidden>Cikis</button></div>
+  <div class="sekmeler"><button class="sekme on" data-g="ayarlar" type="button">Ayarlar</button><button class="sekme" data-g="ilanlar" type="button">Ilanlar</button></div></header>
+
+<main id="ilanlar_gorunum" hidden>
+<section class="kart genis">
+  <div class="araclar">
+    <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option></select>
+    <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option></select>
+    <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="diger">Ihale ve diger</option></select>
+    <select id="f_gun"><option value="3">Son 3 gun</option><option value="7">Son 7 gun</option><option value="14" selected>Son 14 gun</option><option value="60">Son 60 gun</option></select>
+  </div>
+  <input type="search" id="f_q" placeholder="Baslikta ara (ornek: civic)" style="margin-top:8px">
+  <div class="ozet-satir"><span id="ilan_sayisi"></span><button class="ikincil" id="yeniden" type="button">Bastan tara</button></div>
+  <div id="ilan_listesi"></div>
+  <p style="text-align:center"><button class="ikincil" id="daha" type="button" hidden>Daha fazla</button></p>
+</section>
+</main>
+
+<main id="ayarlar_gorunum">
 
 <section class="kart genis">
   <h2><span class="ikon">📍</span>Konum</h2>
@@ -304,9 +409,10 @@ SAYFA = r"""<!DOCTYPE html>
   </div>
   <div class="blok"><label class="baslik" for="merkez_yaricap_mil">Yaricap</label>
     <div class="kaydirici"><input type="range" id="merkez_yaricap_mil" min="10" max="400" step="5"><span class="yaricap-deger" id="yaricap_yazi"></span></div></div>
-  <div class="blok"><label class="baslik">Bakilacak Craigslist bolgeleri</label><div class="ciplar" id="bolge_ciplar"></div></div>
+  <p class="not" id="tek_arama_not" hidden>Craigslist bu yaricapin tamamini tek aramada tariyor.</p>
+  <div id="bolge_kutu"><div class="blok"><label class="baslik">Bakilacak Craigslist bolgeleri</label><div class="ciplar" id="bolge_ciplar"></div></div>
   <label class="satir" style="border-top:0;margin-top:6px"><span class="metin"><b>Bolgeleri otomatik sec</b><small>Kapatirsan bolgelere dokunup kendin secersin</small></span>
-    <span class="anahtar"><input type="checkbox" id="otomatik_bolge"><i></i></span></label>
+    <span class="anahtar"><input type="checkbox" id="otomatik_bolge"><i></i></span></label></div>
 </section>
 
 <section class="kart genis">
@@ -560,6 +666,7 @@ async function yukle() {
   yer.textContent = a.merkez_ad ? "📍 " + a.merkez_ad : "Kaydedince sehir burada gorunur";
   yer.className = "yer" + (a.merkez_ad ? "" : " bos");
   bolgeCiz();
+  $("bolge_kutu").hidden = !!merkez; $("tek_arama_not").hidden = !merkez;
   $("anthropic_api_key").value = ""; $("gemini_api_key").value = "";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
   $("gemini_api_key").placeholder = a.gemini_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "AIza...";
@@ -586,6 +693,60 @@ $("kaydet").onclick = async () => {
   } catch (e) { d.className = "kotu"; d.textContent = "Panele ulasilamadi. Interneti kontrol et."; }
   finally { b.disabled = false; }
 };
+// ---- ilanlar
+let ilanSayfa = 0, ilanYukleniyor = false;
+document.querySelectorAll(".sekme").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".sekme").forEach(x => x.classList.toggle("on", x === b));
+  const ilan = b.dataset.g === "ilanlar";
+  $("ilanlar_gorunum").hidden = !ilan; $("ayarlar_gorunum").hidden = ilan;
+  document.querySelector(".alt-cubuk").hidden = ilan;
+  if (ilan) ilanlariGetir(true);
+});
+function rozet(p) {
+  if (p == null) return '<span class="rozet n">-</span>';
+  return `<span class="rozet ${p >= 7 ? "y" : p >= 5 ? "o" : "d"}">${p}/10</span>`;
+}
+function tarih(t) {
+  if (!t) return "";
+  const d = new Date(t.replace(" ", "T")), fark = (Date.now() - d) / 36e5;
+  return fark < 1 ? "az once" : fark < 24 ? Math.round(fark) + " saat once" : Math.round(fark / 24) + " gun once";
+}
+async function ilanlariGetir(bastan) {
+  if (ilanYukleniyor) return; ilanYukleniyor = true;
+  if (bastan) { ilanSayfa = 0; $("ilan_listesi").innerHTML = ""; }
+  const q = new URLSearchParams({durum: $("f_durum").value, sirala: $("f_sirala").value, kaynak: $("f_kaynak").value,
+                                 gun: $("f_gun").value, q: $("f_q").value, sayfa: ilanSayfa});
+  try {
+    const r = await fetch("ilanlar.json?" + q);
+    if (r.status === 401) { location.href = "giris"; return; }
+    const d = await r.json();
+    $("ilan_sayisi").textContent = d.toplam + " ilan";
+    const liste = $("ilan_listesi");
+    if (!d.toplam) liste.innerHTML = '<p class="not">Bu secimde ilan yok.</p>';
+    d.ilanlar.forEach(i => {
+      const el = document.createElement("div"); el.className = "ilan";
+      const bilgi = [i.fiyat ? "$" + i.fiyat.toLocaleString() : "fiyat yok", i.mil ? Math.round(i.mil / 1000) + "k mil" : "", i.konum, (i.kaynak || "").replace(/ \(.*\)/, ""), tarih(i.ilk_gorulme)].filter(Boolean);
+      const neden = i.gonderildi ? (i.ozet || "") : (i.elenme_sebebi || "");
+      el.innerHTML = (i.foto ? `<img loading="lazy" referrerpolicy="no-referrer" src="${kacis(i.foto)}" alt="">` : '<div class="resimsiz">🚗</div>') +
+        `<div class="govde"><a class="baslik-bag" href="${kacis(i.link)}" target="_blank" rel="noopener noreferrer">${rozet(i.puan)}${kacis(i.baslik)}</a>
+         <div class="bilgi"><span class="fiyat">${kacis(bilgi[0])}</span> · ${kacis(bilgi.slice(1).join(" · "))}</div>
+         ${neden ? `<div class="neden">${i.gonderildi ? "" : "❌ "}${kacis(neden)}</div>` : ""}</div>`;
+      const img = el.querySelector("img"); if (img) img.onerror = () => { img.outerHTML = '<div class="resimsiz">🚗</div>'; };
+      liste.appendChild(el);
+    });
+    ilanSayfa++;
+    $("daha").hidden = ilanSayfa * 60 >= d.toplam;
+  } finally { ilanYukleniyor = false; }
+}
+["f_durum","f_sirala","f_kaynak","f_gun"].forEach(id => $(id).onchange = () => ilanlariGetir(true));
+let araZaman; $("f_q").oninput = () => { clearTimeout(araZaman); araZaman = setTimeout(() => ilanlariGetir(true), 300); };
+$("daha").onclick = () => ilanlariGetir(false);
+$("yeniden").onclick = async () => {
+  if (!confirm("Butun siteler bastan taranip bulunan ilanlar yeni kurallara gore yeniden degerlendirilecek. Telegram'a tek tek mesaj gelmez, bitince ozet gelir. Baslasin mi?")) return;
+  const r = await fetch("yeniden", {method:"POST"});
+  $("ilan_sayisi").textContent = r.ok ? "Bastan tarama basladi. Birkac dakika sonra bu listeyi yenile." : "Baslatilamadi.";
+};
+
 $("cikis").onclick = async () => { await fetch("cikis", {method:"POST"}); location.href = "giris"; };
 yukle();
 </script></body></html>"""
@@ -642,11 +803,13 @@ class Isleyici(BaseHTTPRequestHandler):
                 <input type="hidden" name="t" value="{guvenli}">
                 <button style="font:600 17px system-ui;padding:12px 28px;border:0;border-radius:8px;background:#1f6feb;color:#fff">Panele gir</button></form>''')
         if not self._oturum_gecerli():
-            if yol.path == "/ayarlar":
+            if yol.path in ("/ayarlar", "/ilanlar.json"):
                 return self._gonder(401, "{}")
             return self._giris_sayfasi(401, "Girmek icin Telegram'da bota <b>/panel</b> yaz ve gelen linke dokun.")
         if yol.path in ("/", "/index.html"):
             self._gonder(200, SAYFA, "text/html; charset=utf-8")
+        elif yol.path == "/ilanlar.json":
+            self._gonder(200, json.dumps(ilanlari_listele(parse_qs(yol.query)), ensure_ascii=False))
         elif yol.path == "/ayarlar":
             d = disari_ver(oku())
             d["uzak"] = self.uzak
@@ -693,6 +856,9 @@ class Isleyici(BaseHTTPRequestHandler):
                     d.pop(_ozet_al(c[CEREZ].value), None)
                     _oturumlari_yaz(d)
             return self._gonder(200, "{}", basliklar=[("Set-Cookie", f"{CEREZ}=; Path=/; Max-Age=0; Secure; HttpOnly")])
+        if yol == "/yeniden":
+            yeniden_tarama_iste()
+            return self._gonder(200, json.dumps({"ok": True}))
         if yol != "/kaydet":
             return self._gonder(404, "{}")
         try:

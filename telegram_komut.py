@@ -43,6 +43,7 @@ YARDIM = """Komutlar:
 /kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
 /tara - beklemeden hemen tarar
+/yeniden - butun siteleri bastan tarar, ilanlari yeni kurallara gore yeniden degerlendirir
 /craigslist dur  veya  /craigslist basla
 /offerup dur  veya  /offerup basla (OfferUp bilgisayarinda calisir)
 /unclehenrys dur|basla
@@ -133,6 +134,10 @@ def komutu_isle(metin, durum_fn):
             return ("🔑 Ayar paneline giris linkin (10 dakika gecerli, tek kullanimlik):\n" + link +
                     "\n\nHangi cihazda acarsan o cihazda 30 gun girisli kalir. Linki kimseyle paylasma."
                     "\nButun cihazlardan cikmak icin: /panel kapat")
+        if komut == "/yeniden":
+            panel.yeniden_tarama_iste()
+            return ("🔄 Bastan tarama istendi. Bulunan butun ilanlar yeni kurallara gore yeniden degerlendirilecek. "
+                    "Tek tek mesaj gelmez, bitince ozet gelir. Hepsi panelde 'Ilanlar' sekmesinde.")
         if komut == "/tara":
             TARA_SAYACI[0] += 1
             TARA.set()
