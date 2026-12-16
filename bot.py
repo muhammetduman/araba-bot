@@ -10,7 +10,6 @@ Calistirmak icin:   py bot.py
 Tek tur denemek:    py bot.py --tek
 """
 
-import base64
 import json
 import re
 import sqlite3
@@ -21,6 +20,8 @@ from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup
+
+import ai_degerlendir
 
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
@@ -314,6 +315,7 @@ def offerup_ara(ayar):
             "link": f"https://offerup.com/item/detail/{l['listingId']}",
             "mil": l.get("vehicleMiles"),
             "yil_zorunlu": True,
+            "fotolar": offerup_fotolari(l, ""),   # ilan sayfasi engellenirse arama sonucundaki foto kalir
         })
     return ilanlar
 
@@ -340,7 +342,7 @@ def offerup_detay(ilan):
         if deger:
             ozellik.append(f"{anahtar}: {deger[anahtar]}")
     ilan["ozellikler"] = " | ".join(ozellik)
-    ilan["fotolar"] = offerup_fotolari(l, cevap.text)
+    ilan["fotolar"] = offerup_fotolari(l, cevap.text) or ilan.get("fotolar", [])
 
     satici = json_icinde_ara(veri, lambda d: "id" in d and any(
         k in d for k in ("joinDate", "dateJoined", "memberSince", "isTruyouVerified", "ratingSummary")))
@@ -380,6 +382,10 @@ def offerup_fotolari(ilan_json, html):
         boyutlar = adresleri_topla(p)   # ayni fotografin farkli boyutlari, en buyugunu al
         if boyutlar:
             adresler.append(max(boyutlar, key=_foto_boyutu))
+    if not adresler and ilan_json:
+        tum = adresleri_topla(ilan_json)
+        if tum:
+            adresler = [max(tum, key=_foto_boyutu)]
     if not adresler:
         adresler = re.findall(r'https://images\.offerup\.com/[^"\'\s\\]+?\.(?:jpe?g|webp|png)', html)
     return list(dict.fromkeys(adresler))
@@ -388,120 +394,6 @@ def offerup_fotolari(ilan_json, html):
 def _foto_boyutu(url):
     m = re.search(r"/(\d+)x(\d+)/", url)
     return int(m.group(1)) * int(m.group(2)) if m else 0
-
-
-# ---------------------------------------------------------------- fotograf kontrolu
-
-FOTO_SORUSU = """These are photos from a used-car listing that claims to be a private seller.
-I want to skip cars sold by dealers or curbstoners (people who flip cars while posing as private owners).
-
-Look for clear signs the car is at or from a dealership:
-- dealership signs, banners, or building signage in the background
-- a lot with rows of other cars for sale, price stickers or numbers written on windshields
-- a license plate frame, plate, or sticker showing a dealer name or logo, or dealer / temporary plates
-- dealer window stickers, stock numbers, or watermarks with a dealer name
-
-A plate frame from where the car was originally bought years ago is weak evidence on its own.
-A normal driveway, street, or parking lot is not evidence.
-
-Answer in Turkish in the "aciklama" field, one short sentence about what you saw."""
-
-FOTO_SEMASI = {
-    "type": "object",
-    "properties": {
-        "galeri_isareti": {"type": "boolean"},
-        "guven": {"type": "string", "enum": ["yuksek", "orta", "dusuk"]},
-        "aciklama": {"type": "string"},
-    },
-    "required": ["galeri_isareti", "guven", "aciklama"],
-    "additionalProperties": False,
-}
-
-_foto_uyarildi = set()
-
-
-def _bir_kere_log(anahtar, mesaj):
-    if anahtar not in _foto_uyarildi:
-        _foto_uyarildi.add(anahtar)
-        log(mesaj)
-
-
-def foto_indir(url):
-    r = requests.get(url, headers=TARAYICI, timeout=30)
-    r.raise_for_status()
-    tip = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
-    if tip == "image/jpg":
-        tip = "image/jpeg"
-    if tip not in ("image/jpeg", "image/png", "image/webp", "image/gif") or len(r.content) > 4_500_000:
-        return None
-    return {"type": "image", "source": {"type": "base64", "media_type": tip,
-                                        "data": base64.standard_b64encode(r.content).decode("ascii")}}
-
-
-def foto_kontrol(ilan, ayar):
-    """Fotograflarda galeri isareti var mi? Sonuc sozlugu ya da None (kontrol yapilamadi) dondurur."""
-    if not ayar.get("foto_kontrol_aktif"):
-        return None
-    anahtar = str(ayar.get("anthropic_api_key", "")).strip()
-    if not anahtar:
-        _bir_kere_log("anahtar", "fotograf kontrolu acik ama API anahtari yok, atlaniyor (ayar panelinden ekle)")
-        return None
-    try:
-        import anthropic
-    except ImportError:
-        _bir_kere_log("paket", "fotograf kontrolu icin 'anthropic' paketi kurulu degil: py -m pip install anthropic")
-        return None
-
-    fotolar = []
-    for url in ilan.get("fotolar", [])[: max(1, int(ayar.get("foto_kontrol_sayisi", 4)))]:
-        try:
-            blok = foto_indir(url)
-            if blok:
-                fotolar.append(blok)
-        except requests.RequestException as e:
-            log(f"  foto indirilemedi: {url} ({e})")
-    if not fotolar:
-        return None
-
-    client = anthropic.Anthropic(api_key=anahtar)
-    model = ayar.get("claude_model") or "claude-opus-5-5"
-    istek = dict(
-        model=model,
-        max_tokens=2000,
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": FOTO_SEMASI}},
-        messages=[{"role": "user", "content": fotolar + [{"type": "text", "text": FOTO_SORUSU}]}],
-    )
-    try:
-        if model.startswith(("claude-opus-5", "claude-fable-5", "claude-sonnet-5-5")):
-            # model reddederse ayni istegi otomatik olarak uygun bir modele yonlendirir
-            cevap = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"],
-                                                fallbacks="default", **istek)
-        else:
-            cevap = client.messages.create(**istek)
-    except anthropic.AuthenticationError:
-        _bir_kere_log("yetki", "API anahtari gecersiz, fotograf kontrolu yapilamiyor (ayar panelinden duzelt)")
-        return None
-    except anthropic.RateLimitError:
-        log("  fotograf kontrolu: istek siniri doldu, bu ilan icin atlandi")
-        return None
-    except anthropic.APIStatusError as e:
-        log(f"  fotograf kontrolu API hatasi {e.status_code}: {e.message}")
-        return None
-    except anthropic.APIConnectionError as e:
-        log(f"  fotograf kontrolu: API'ye ulasilamadi ({e})")
-        return None
-
-    if cevap.stop_reason != "end_turn":
-        log(f"  fotograf kontrolu tamamlanmadi ({cevap.stop_reason})")
-        return None
-    metin = next((b.text for b in cevap.content if b.type == "text"), "")
-    try:
-        sonuc = json.loads(metin)
-    except json.JSONDecodeError:
-        log("  fotograf kontrolu cevabi okunamadi")
-        return None
-    sonuc["foto_sayisi"] = len(fotolar)
-    return sonuc
 
 
 # ---------------------------------------------------------------- filtre
@@ -585,6 +477,8 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
         satirlar.append(f"ℹ️ {ilan['ozellikler'][:300]}")
     if ilan.get("satici"):
         satirlar.append(f"👤 Satici: {ilan['satici']}")
+    if ilan.get("ai"):
+        satirlar.extend(ai_degerlendir.mesaj_ekleri(ilan["ai"]))
     if artilar:
         satirlar.append("✅ " + ", ".join(artilar))
     for u in uyarilar:
@@ -700,15 +594,15 @@ def bir_tur(ayar, db, ilk_tur):
             if gonder and detay_okunamadi:
                 uyarilar.append("ilan aciklamasi okunamadi, filtre sadece basliga bakti")
             if gonder:
-                foto = foto_kontrol(ilan, ayar)
-                if foto and foto.get("galeri_isareti"):
-                    if foto.get("guven") == "yuksek" and ayar.get("foto_galeri_ele", True):
-                        gonder, sebep = False, "fotografta galeri isareti: " + foto.get("aciklama", "")
-                    else:
-                        uyarilar.append(f"fotografta galeri isareti olabilir ({foto.get('guven')}): "
-                                        + foto.get("aciklama", ""))
-                elif foto:
-                    artilar.append(f"fotograflarda galeri isareti yok ({foto['foto_sayisi']} foto)")
+                # yapay zeka ilani okuyup karar verir; sadece "gonder" dedikleri gider
+                ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
+                if ai:
+                    ilan["ai"] = ai
+                    min_puan = int(ayar.get("ai_min_puan", 6))
+                    if ai["karar"] != "gonder" or ai["puan"] < min_puan:
+                        gonder, sebep = False, f"yapay zeka eledi ({ai['puan']}/10): {ai['gerekce']}"
+                    elif ai.get("galeri_isareti_fotoda"):
+                        uyarilar.append("fotografta galeri/bayi isareti olabilir")
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder:
                 telegram_gonder(ayar, mesaj_hazirla(ilan, artilar, uyarilar))

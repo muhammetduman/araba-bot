@@ -10,7 +10,7 @@ ayar = json.loads((dosya if dosya.exists() else KLASOR / "config.example.json").
 sorular = [
     ("telegram_token", "Telegram token (bilgisayarindaki config.json'da 'telegram_token' satiri)"),
     ("telegram_chat_id", "Telegram chat id (ayni dosyada 'telegram_chat_id' satiri)"),
-    ("anthropic_api_key", "Anthropic API anahtari (yoksa Enter'a bas, sonra Telegram'dan /foto ile acarsin)"),
+    ("anthropic_api_key", "Anthropic API anahtari (yoksa Enter'a bas, sonra Telegram'dan /ai ac ile acarsin)"),
 ]
 for alan, soru in sorular:
     mevcut = str(ayar.get(alan, "")).strip()
@@ -27,7 +27,7 @@ for alan, soru in sorular:
     if cevap:
         ayar[alan] = cevap
 if str(ayar.get("anthropic_api_key", "")).strip():
-    ayar["foto_kontrol_aktif"] = True
+    ayar["ai_aktif"] = True
 
 if input("Gmail'den ilan e-postalarini (Facebook, AutoTempest, Cars.com) okuyayim mi? (e/h) [h]: ").strip().lower() in ("e", "evet", "y"):
     adres = input("Gmail adresi: ").strip()

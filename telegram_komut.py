@@ -12,6 +12,7 @@ import panel
 
 LISTELER = {
     "model": "aranan_modeller",
+    "marka": "aranan_modeller",
     "ele": "elenecek_kelimeler",
     "sari": "sari_bayrak_kelimeler",
     "arti": "artı_kelimeler",
@@ -25,11 +26,14 @@ YARDIM = """Komutlar:
 /yil 2005 - en eski model yili
 /mil 180000 - en fazla mil
 /aralik 5 - kac dakikada bir baksin
-/ekle model civic - listeye ekler
+/ekle model civic - sadece bu marka/modeller gelsin (ornek: /ekle model toyota)
+/cikar model civic - listeden cikarir (liste bossa hepsi gelir)
 /cikar ele rust - listeden cikarir
-   listeler: model, ele, sari, arti, curb, bolge
+   diger listeler: ele, sari, arti, curb, bolge  (/ekle ele salvage)
 /liste ele - bir listenin tamamini gosterir
-/foto ac  veya  /foto kapat - fotograf kontrolu
+/ai ac|kapat - yapay zeka ilani okuyup karar versin
+/minpuan 6 - yapay zekanin en az kac puan verdigi ilanlar gelsin
+/kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
 /offerup ac|kapat - OfferUp sitesini tarama
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
@@ -47,7 +51,8 @@ def _ozet(a):
             f"({a.get('offerup_sehir')}, {a.get('offerup_yaricap_mil')} mil)\n"
             f"Sadece sahibinden: {'evet' if a.get('sadece_sahibinden') else 'hayir'}\n"
             f"🚗 Modeller: {', '.join(a.get('aranan_modeller', [])) or 'hepsi'}\n"
-            f"📷 Foto kontrolu: {'acik' if a.get('foto_kontrol_aktif') else 'kapali'}"
+            f"🤖 Yapay zeka: {'acik' if a.get('ai_aktif', a.get('foto_kontrol_aktif')) else 'kapali'}, "
+            f"en az {a.get('ai_min_puan', 6)}/10, hedef kar ${a.get('hedef_net_kar', 1000):,}"
             f"{'' if str(a.get('anthropic_api_key', '')).strip() else ' (API anahtari yok)'}\n"
             f"Elenen kelime sayisi: {len(a.get('elenecek_kelimeler', []))}  (/liste ele)")
 
@@ -80,11 +85,15 @@ def komutu_isle(metin, durum_fn):
             return _kaydet({"min_yil": arg[0]})
         if komut == "/mil" and len(arg) == 1:
             return _kaydet({"max_mil": arg[0]})
+        if komut == "/minpuan" and len(arg) == 1:
+            return _kaydet({"ai_min_puan": arg[0]})
+        if komut == "/kar" and len(arg) == 1:
+            return _kaydet({"hedef_net_kar": arg[0]})
         if komut == "/aralik" and len(arg) == 1:
             return _kaydet({"kontrol_araligi_dakika": arg[0]})
-        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay") and len(arg) == 1 and arg[0].lower() in ("ac", "aç", "kapat"):
-            alan = {"/foto": "foto_kontrol_aktif", "/sahibinden": "sadece_sahibinden",
-                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif"}[komut]
+        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai") and len(arg) == 1 and arg[0].lower() in ("ac", "aç", "kapat"):
+            alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden",
+                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif"}[komut]
             return _kaydet({alan: arg[0].lower() != "kapat"})
         if komut == "/liste" and len(arg) == 1 and arg[0].lower() in LISTELER:
             liste = a.get(LISTELER[arg[0].lower()], [])

@@ -96,9 +96,7 @@
     "minor rust",
     "light rust"
   ],
-  "foto_kontrol_aktif": false,
   "foto_kontrol_sayisi": 4,
-  "foto_galeri_ele": true,
   "claude_model": "claude-opus-5-5",
   "anthropic_api_key": "",
   "durum_raporu_saat": 6,
@@ -109,5 +107,9 @@
   "ebay_app_id": "",
   "ebay_cert_id": "",
   "ebay_posta_kodu": "04101",
-  "ebay_yaricap_mil": 200
+  "ebay_yaricap_mil": 200,
+  "ai_aktif": false,
+  "ai_min_puan": 6,
+  "hedef_net_kar": 1000,
+  "tamir_tamponu": 300
 }
