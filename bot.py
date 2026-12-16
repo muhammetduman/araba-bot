@@ -262,7 +262,9 @@ def json_icinde_ara(o, kosul):
 def offerup_ara(ayar):
     sehir = ayar.get("offerup_sehir", "portland-me")
     params = {
-        "radius": ayar.get("offerup_yaricap_mil", 200),
+        # OfferUp sadece belirli mesafeleri kabul ediyor, istenene en yakin buyuk olani sec
+        "DISTANCE": next((d for d in (5, 25, 30, 80, 100, 200, 1500)
+                          if d >= int(ayar.get("offerup_yaricap_mil", 200))), 1500),
         "SORT": "-posted",
         "PRICE_MIN": ayar["min_fiyat"],
         "PRICE_MAX": ayar["max_fiyat"],
@@ -290,6 +292,9 @@ def offerup_ara(ayar):
         for o in f.get("options") or []:
             if o.get("isSelected") and not o.get("isDefault"):
                 secili.append(f"{f.get('targetName')}={o.get('value')}")
+        for sinir in (f.get("lowerBound"), f.get("upperBound")):
+            if isinstance(sinir, dict) and sinir.get("value") not in (None, ""):
+                secili.append(f"{sinir.get('targetName')}={sinir.get('value')}")
     log(f"offerup: sitede uygulanan filtreler: {', '.join(secili) or 'gorunmuyor (bot kendi filtreler)'}")
 
     ilanlar = []
