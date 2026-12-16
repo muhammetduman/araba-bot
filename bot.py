@@ -712,6 +712,8 @@ def bir_tur(ayar, db, ilk_tur):
                 log(f"  atlandi (ilan kaldirilmis): {ilan['baslik'][:50]}")
                 continue
 
+            if not (ilan.get("aciklama") or "").strip() and (detay_okunamadi or not detay):
+                ilan["aciklama_erisilemez"] = True   # aciklama yok ama satici yuzunden degil (site okutmuyor)
             gonder, sebep, artilar, uyarilar = degerlendir(ilan, ayar, db)
             if gonder and detay_okunamadi:
                 uyarilar.append("ilan aciklamasi okunamadi, filtre sadece basliga bakti")

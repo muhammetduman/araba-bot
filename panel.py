@@ -931,6 +931,19 @@ class Isleyici(BaseHTTPRequestHandler):
 
     def do_GET(self):
         yol = urlparse(self.path)
+        if yol.path == "/pc/ayarlar" and self.uzak:
+            # ev bilgisayarindaki OfferUp botu: filtreler + yapay zeka ayarlari (sadece HTTPS uzerinden gelir)
+            import hmac
+            import ayar_paylas
+            import telegram_komut
+            a = oku()
+            if not hmac.compare_digest(self.headers.get("X-Anahtar", ""), ayar_paylas.anahtar(a)):
+                return self._gonder(404, "{}")
+            import konum
+            a = konum.uygula(a)
+            d = {k: a[k] for k in ayar_paylas.PAYLASILAN + ayar_paylas.GIZLI_PAYLASILAN if k in a}
+            d["_tara"] = telegram_komut.TARA_SAYACI[0]
+            return self._gonder(200, json.dumps(d, ensure_ascii=False))
         if yol.path == "/giris":
             # link onizleme botlari linki acinca token harcanmasin diye giris bir dugmeyle (POST) yapilir
             token = parse_qs(yol.query).get("t", [""])[0]

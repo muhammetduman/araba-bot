@@ -119,7 +119,13 @@ def _bilgi_metni(ilan, uyarilar, foto_sayisi):
         "konum": ilan.get("konum"),
         "ozellikler": ilan.get("ozellikler"),
         "satici": ilan.get("satici"),
-        "aciklama": (ilan.get("aciklama") or "")[:4000] or "(aciklama okunamadi)",
+        "aciklama": (ilan.get("aciklama") or "")[:4000] or (
+            "(NOT AVAILABLE: this site does not let the bot read descriptions. This is not the seller's fault, "
+            "so do NOT apply the no-description rule. This is a pre-screen: judge only from title, price, miles, "
+            "location and photos. If nothing looks wrong give 6-7. Give low scores only for visible problems: "
+            "price far above or suspiciously below market, dealer or car-lot photos, body damage, heavy rust, "
+            "salvage/parts hints in the title, miles too high for the price.)"
+            if ilan.get("aciklama_erisilemez") else "(seller wrote no description)"),
         "bot_uyarilari": uyarilar,
         "foto_sayisi": foto_sayisi,
     }

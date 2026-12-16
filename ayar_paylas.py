@@ -24,6 +24,11 @@ PAYLASILAN = [
 ]
 
 
+# Bunlar sadece HTTPS (panel adresi) uzerinden bilgisayara gider, duz HTTP'den asla
+GIZLI_PAYLASILAN = ["ai_aktif", "ai_saglayici", "gemini_api_key", "gemini_model", "ai_min_puan",
+                    "ai_ek_kurallar", "foto_kontrol_sayisi", "hedef_net_kar", "tamir_tamponu"]
+
+
 def anahtar(ayar):
     token = str(ayar.get("telegram_token", ""))
     return hashlib.sha256(("araba-bot-ayar:" + token).encode()).hexdigest()
@@ -113,6 +118,18 @@ def sunucudan_al(ayar, log):
     adres = str(ayar.get("sunucu_adresi", "")).strip()
     if not adres:
         return ayar
+    # once sifreli panel adresinden dene: yapay zeka anahtari da gelir
+    import panel
+    guvenli = panel.panel_adresi(ayar)
+    if guvenli.startswith("https://"):
+        try:
+            r = requests.get(f"{guvenli}/pc/ayarlar", headers={"X-Anahtar": anahtar(ayar)}, timeout=15)
+            if r.ok:
+                ayar.update({k: v for k, v in r.json().items() if k in PAYLASILAN + GIZLI_PAYLASILAN})
+                _son_hata["yazildi"] = False
+                return ayar
+        except (requests.RequestException, ValueError):
+            pass
     try:
         r = requests.get(f"http://{adres}:{PORT}/ayarlar", headers={"X-Anahtar": anahtar(ayar)}, timeout=10)
         r.raise_for_status()
