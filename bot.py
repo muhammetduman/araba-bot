@@ -15,7 +15,7 @@ import re
 import sqlite3
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -637,6 +637,38 @@ def durum_raporu(ayar, db):
     TUR_SAYACI.update(tur=0, yeni=0, gonderilen=0, hata=0, son_rapor=simdi)
 
 
+def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
+    """Yapay zeka puani olmayan (kota dolmustu, ya da yapay zeka kapaliyken bulunan) ilanlari
+    her turda birkac tane Gemini'ye sorar; ortak puani ve yorumu panelde gunceller. Telegram'a yazmaz."""
+    if not ai_degerlendir.aktif_mi(ayar):
+        return
+    satirlar = db.execute(
+        "SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, elenme_sebebi FROM ilanlar "
+        "WHERE (gonderildi=1 OR elenme_sebebi LIKE 'puan dusuk%') AND COALESCE(degerlendirme,'') NOT LIKE '%yapay zeka%' "
+        "AND son_gorulme >= ? ORDER BY son_gorulme DESC LIMIT ?",
+        ((datetime.now() - timedelta(days=14)).isoformat(timespec="seconds"), en_fazla)).fetchall()
+    for (id_, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, sebep_eski) in satirlar:
+        aciklama = (aciklama or "").split(" || ")[0].strip()
+        uyarilar = [x.lstrip("⚠️ ").strip() for x in (yorum or "").splitlines() if x.startswith("⚠️")]
+        ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum, "link": link,
+                "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else [],
+                "aciklama_erisilemez": not aciklama and id_.startswith("ou-")}
+        kp, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+        ilan["kural"] = (kp, arti, eksi)
+        ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
+        if not ai:
+            return   # kota dolu ya da hata: sonraki turda devam
+        ilan["ai"] = ai
+        ilan["ortak"], ilan["fark_buyuk"] = kural_puan.birlestir(ai["puan"], kp, ilan["aciklama_erisilemez"])
+        uygun = not (ai["karar"] != "gonder" and ai["puan"] <= 3) and ilan["ortak"] >= int(ayar.get("ai_min_puan", 6))
+        sebep = None if uygun else f"ortak puan dusuk ({ilan['ortak']}/10, yapay zeka {ai['puan']}, bot {kp}): {ai['gerekce']}"
+        ilan["yorum"] = "\n".join(yorum_satirlari(ilan, [], uyarilar))
+        db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme='yapay zeka + bot', gonderildi=?, "
+                   "elenme_sebebi=? WHERE id=?", (ilan["ortak"], ai.get("gerekce"), ilan["yorum"], int(uygun), sebep, id_))
+        db.commit()
+        log(f"  yapay zeka sonradan puanladi: {baslik[:45]} -> ortak {ilan['ortak']}/10")
+
+
 def yeniden_tarama_istendi_mi(ayar, db):
     """Panelden ya da /yeniden ile 'bastan tara' istendiyse True (her istek bir kez calisir)."""
     istek = str(ayar.get("yeniden_tara_iste") or "")
@@ -849,6 +881,10 @@ def main():
             log(f"Beklenmeyen hata: {e}")
             TUR_SAYACI["hata"] += 1
         durum_raporu(ayar, db)
+        try:
+            ai_eksiklerini_tamamla(ayar, db)
+        except Exception as e:
+            log(f"yapay zeka tamamlama hatasi: {e}")
         if PC_OFFERUP:
             import ayar_paylas
             ayar_paylas.ilanlari_sunucuya_gonder(ayar, db, log)

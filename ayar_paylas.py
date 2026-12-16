@@ -63,8 +63,9 @@ def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
                         continue   # sadece OfferUp ilanlarini kabul et
                     # elle puanlanan ilanin puani/yorumu bilgisayardan gelen veriyle ezilmesin
                     guncelle = ", ".join(
-                        f"{k}=excluded.{k}" if k not in ("puan", "ozet", "yorum", "degerlendirme") else
-                        f"{k}=CASE WHEN ilanlar.degerlendirme LIKE 'elle%' THEN ilanlar.{k} ELSE excluded.{k} END"
+                        f"{k}=excluded.{k}" if k not in ("puan", "ozet", "yorum", "degerlendirme", "gonderildi", "elenme_sebebi") else
+                        f"{k}=CASE WHEN ilanlar.degerlendirme LIKE 'elle%' OR (ilanlar.degerlendirme LIKE '%yapay zeka%' "
+                        f"AND COALESCE(excluded.degerlendirme,'') NOT LIKE '%yapay zeka%') THEN ilanlar.{k} ELSE excluded.{k} END"
                         for k in ILAN_SUTUNLARI if k != "id")
                     db.execute(f"INSERT INTO ilanlar ({', '.join(ILAN_SUTUNLARI)}) "
                                f"VALUES ({', '.join('?' * len(ILAN_SUTUNLARI))}) "
