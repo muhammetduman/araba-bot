@@ -22,6 +22,7 @@ import requests
 from bs4 import BeautifulSoup
 
 import ai_degerlendir
+import kural_puan
 
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
@@ -479,6 +480,14 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
         satirlar.append(f"👤 Satici: {ilan['satici']}")
     if ilan.get("ai"):
         satirlar.extend(ai_degerlendir.mesaj_ekleri(ilan["ai"]))
+    elif ilan.get("kural"):
+        puan, arti, eksi = ilan["kural"]
+        satirlar.append(f"📊 Puan {puan}/10"
+                        + ("" if (ilan.get("aciklama") or "").strip() else " (aciklama yok, sadece basliga gore)"))
+        if arti:
+            satirlar.append("👍 " + ", ".join(arti))
+        if eksi:
+            satirlar.append("👎 " + ", ".join(eksi))
     if artilar:
         satirlar.append("✅ " + ", ".join(artilar))
     for u in uyarilar:
@@ -603,6 +612,13 @@ def bir_tur(ayar, db, ilk_tur):
                         gonder, sebep = False, f"yapay zeka eledi ({ai['puan']}/10): {ai['gerekce']}"
                     elif ai.get("galeri_isareti_fotoda"):
                         uyarilar.append("fotografta galeri/bayi isareti olabilir")
+                else:
+                    # ucretsiz kural puani: aciklamayi okuyup 1-10 puan verir
+                    puan, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+                    ilan["kural"] = (puan, arti, eksi)
+                    aciklama_var = bool((ilan.get("aciklama") or "").strip())
+                    if aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
+                        gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder:
                 telegram_gonder(ayar, mesaj_hazirla(ilan, artilar, uyarilar))

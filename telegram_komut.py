@@ -32,7 +32,7 @@ YARDIM = """Komutlar:
    diger listeler: ele, sari, arti, curb, bolge  (/ekle ele salvage)
 /liste ele - bir listenin tamamini gosterir
 /ai ac|kapat - yapay zeka ilani okuyup karar versin
-/minpuan 6 - yapay zekanin en az kac puan verdigi ilanlar gelsin
+/minpuan 5 - en az kac puanli (1-10) ilanlar gelsin
 /kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
 /offerup ac|kapat - OfferUp sitesini tarama
@@ -51,6 +51,7 @@ def _ozet(a):
             f"({a.get('offerup_sehir')}, {a.get('offerup_yaricap_mil')} mil)\n"
             f"Sadece sahibinden: {'evet' if a.get('sadece_sahibinden') else 'hayir'}\n"
             f"🚗 Modeller: {', '.join(a.get('aranan_modeller', [])) or 'hepsi'}\n"
+            f"📊 En az puan: {a.get('kural_min_puan', 5)}/10\n"
             f"🤖 Yapay zeka: {'acik' if a.get('ai_aktif', a.get('foto_kontrol_aktif')) else 'kapali'}, "
             f"en az {a.get('ai_min_puan', 6)}/10, hedef kar ${a.get('hedef_net_kar', 1000):,}"
             f"{'' if str(a.get('anthropic_api_key', '')).strip() else ' (API anahtari yok)'}\n"
@@ -86,7 +87,7 @@ def komutu_isle(metin, durum_fn):
         if komut == "/mil" and len(arg) == 1:
             return _kaydet({"max_mil": arg[0]})
         if komut == "/minpuan" and len(arg) == 1:
-            return _kaydet({"ai_min_puan": arg[0]})
+            return _kaydet({"ai_min_puan": arg[0], "kural_min_puan": arg[0]})
         if komut == "/kar" and len(arg) == 1:
             return _kaydet({"hedef_net_kar": arg[0]})
         if komut == "/aralik" and len(arg) == 1:

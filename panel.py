@@ -26,14 +26,14 @@ ALANLAR = {
     "aranan_modeller": list,
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
-    "ai_aktif": bool, "ai_min_puan": int, "hedef_net_kar": int, "tamir_tamponu": int, "foto_kontrol_sayisi": int,
+    "ai_aktif": bool, "ai_min_puan": int, "kural_min_puan": int, "hedef_net_kar": int, "tamir_tamponu": int, "foto_kontrol_sayisi": int,
     "claude_model": str, "eposta_aktif": bool, "ebay_aktif": bool,
 }
 
 VARSAYILAN = {
     "offerup_aktif": True, "offerup_sehir": "portland-me", "offerup_yaricap_mil": 200,
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
-    "ai_aktif": False, "ai_min_puan": 6, "hedef_net_kar": 1000, "tamir_tamponu": 300, "foto_kontrol_sayisi": 4,
+    "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300, "foto_kontrol_sayisi": 4,
     "claude_model": "claude-opus-5-5", "durum_raporu_saat": 6,
 }
 
@@ -166,7 +166,12 @@ SAYFA = r"""<!DOCTYPE html>
   <p class="not">"no rust", "rust free" gibi olumsuz kullanimlar eleme sebebi sayilmaz.</p>
 </section>
 
-<section><h2>Yapay zeka degerlendirmesi</h2>
+<section><h2>Ucretsiz puanlama</h2>
+  <p class="not" style="margin-top:0">Bot aciklamayi okuyup 1-10 puan verir (tek sahip, bakim kayitlari, motor/sanziman iyi, pas yok gibi isaretler arti; 'as is', ikaz lambasi, kacak, kisa aciklama eksi).</p>
+  <div class="izgara"><div><label>En az puan (1-10)</label><input type="number" id="kural_min_puan" min="1" max="10"></div></div>
+</section>
+
+<section><h2>Yapay zeka degerlendirmesi (API kredisi ister)</h2>
   <label class="tik"><input type="checkbox" id="ai_aktif"> Ilani yapay zeka okusun (aciklama, fotograflar, galeri isareti), sadece begendiklerini gondersin</label>
   <div class="izgara">
     <div><label>En az puan (1-10)</label><input type="number" id="ai_min_puan" min="1" max="10"></div>
@@ -189,7 +194,7 @@ SAYFA = r"""<!DOCTYPE html>
 const BOLGELER = [["maine","Maine"],["nh","New Hampshire"],["boston","Boston"],["worcester","Worcester"],
   ["vermont","Vermont"],["westernmass","Western Mass"],["southcoast","South Coast MA"],["capecod","Cape Cod"],
   ["providence","Rhode Island"],["hartford","Hartford"],["newhaven","New Haven"],["newlondon","Eastern CT"]];
-const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","offerup_yaricap_mil","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu"];
+const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","offerup_yaricap_mil","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan"];
 const TIK = ["sadece_sahibinden","sadece_temiz_title","offerup_aktif","ai_aktif"];
 const LISTE = ["aranan_modeller","elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
 const YAZI = ["offerup_sehir","claude_model"];
