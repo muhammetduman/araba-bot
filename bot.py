@@ -51,6 +51,9 @@ def ayarlari_oku():
     with open(AYAR_DOSYASI, encoding="utf-8-sig") as f:
         ayar = json.load(f)
     if PC_OFFERUP:
+        # filtreler sunucudan gelir (Telegram komutlari burada da gecerli olsun)
+        import ayar_paylas
+        ayar = ayar_paylas.sunucudan_al(ayar, log)
         # ev bilgisayarinda sadece OfferUp'a bakar; gerisini sunucu yapiyor
         ayar.update(craigslist_bolgeleri=[], offerup_aktif=True, eposta_aktif=False, ebay_aktif=False)
     return ayar
@@ -660,6 +663,9 @@ def main():
             return (f"🟢 Bot calisiyor. Son tur: {son:%H:%M}" if son else "🟢 Bot calisiyor, ilk tur suruyor.") + \
                    f"\nSon rapordan beri {TUR_SAYACI['tur']} tur, {TUR_SAYACI['gonderilen']} ilan gonderildi."
         telegram_komut.dinlemeye_basla(log, durum)
+        if ayar.get("ayar_paylas", True):
+            import ayar_paylas
+            ayar_paylas.sunucuyu_baslat(ayarlari_oku, log)
 
     telegram_gonder(ayar, "✅ OfferUp (ev bilgisayari) botu basladi." if PC_OFFERUP
                     else "✅ Araba botu basladi. Ayarlar icin /yardim yaz.")
