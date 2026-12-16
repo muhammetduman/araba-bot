@@ -6,6 +6,11 @@ Sadece config.json'daki telegram_chat_id'den gelen mesajlari dinler, baskasinin 
 import threading
 import time
 
+TARA = threading.Event()   # /tara gelince ana dongu beklemeyi birakip hemen tarar
+TARA_SAYACI = [0]          # bilgisayardaki OfferUp botu da bu sayac degisince tarar
+ACIK = ("ac", "aç", "basla", "başla", "baslat", "başlat", "on")
+KAPALI = ("kapat", "dur", "durdur", "off")
+
 import requests
 
 import panel
@@ -36,7 +41,9 @@ YARDIM = """Komutlar:
 /minpuan 5 - en az kac puanli (1-10) ilanlar gelsin
 /kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
-/offerup ac|kapat - OfferUp sitesini tarama
+/tara - beklemeden hemen tarar
+/craigslist dur  veya  /craigslist basla
+/offerup dur  veya  /offerup basla (OfferUp bilgisayarinda calisir)
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /ebay ac|kapat - eBay Motors aramasi
 /durum - bot calisiyor mu
@@ -48,7 +55,8 @@ def _ozet(a):
             f"📅 En eski yil: {a['min_yil']}   🛣️ En fazla mil: {a['max_mil']:,}\n"
             f"⏱️ {a['kontrol_araligi_dakika']} dakikada bir\n"
             f"📍 Craigslist: {', '.join(a.get('craigslist_bolgeleri', [])) or '-'}\n"
-            f"OfferUp: {'acik' if a.get('offerup_aktif', True) else 'kapali'} "
+            f"Craigslist: {'acik' if a.get('craigslist_aktif', True) else 'durduruldu'}\n"
+            f"OfferUp: {'acik' if a.get('offerup_aktif', True) else 'durduruldu'} "
             f"({a.get('offerup_sehir')}, {a.get('offerup_yaricap_mil')} mil)\n"
             f"Sadece sahibinden: {'evet' if a.get('sadece_sahibinden') else 'hayir'}\n"
             f"🚗 Modeller: {', '.join(a.get('aranan_modeller', [])) or 'hepsi'}\n"
@@ -93,10 +101,20 @@ def komutu_isle(metin, durum_fn):
             return _kaydet({"hedef_net_kar": arg[0]})
         if komut == "/aralik" and len(arg) == 1:
             return _kaydet({"kontrol_araligi_dakika": arg[0]})
-        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai") and len(arg) == 1 and arg[0].lower() in ("ac", "aç", "kapat"):
-            alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden",
+        if komut == "/tara":
+            TARA_SAYACI[0] += 1
+            TARA.set()
+            return "🔎 Taramaya basliyorum, yeni uygun ilan olursa birazdan gelir."
+        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai", "/craigslist") \
+                and len(arg) == 1 and arg[0].lower() in ACIK + KAPALI:
+            alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden", "/craigslist": "craigslist_aktif",
                     "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif"}[komut]
-            return _kaydet({alan: arg[0].lower() != "kapat"})
+            acik = arg[0].lower() in ACIK
+            cevap = _kaydet({alan: acik})
+            if komut in ("/craigslist", "/offerup") and cevap.startswith("✅"):
+                cevap = f"{'▶️' if acik else '⏸️'} {komut[1:].capitalize()} {'basladi' if acik else 'durdu'}. " \
+                        "Bir sonraki turda gecerli (hemen icin /tara)."
+            return cevap
         if komut == "/temizle" and len(arg) == 1 and arg[0].lower() in LISTELER:
             return _kaydet({LISTELER[arg[0].lower()]: []})
         if komut == "/liste" and len(arg) == 1 and arg[0].lower() in LISTELER:

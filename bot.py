@@ -55,7 +55,7 @@ def ayarlari_oku():
         import ayar_paylas
         ayar = ayar_paylas.sunucudan_al(ayar, log)
         # ev bilgisayarinda sadece OfferUp'a bakar; gerisini sunucu yapiyor
-        ayar.update(craigslist_bolgeleri=[], offerup_aktif=True, eposta_aktif=False, ebay_aktif=False)
+        ayar.update(craigslist_bolgeleri=[], eposta_aktif=False, ebay_aktif=False)
     return ayar
 
 
@@ -506,9 +506,11 @@ def mesaj_hazirla(ilan, artilar, uyarilar):
 def kaynaklar(ayar, db):
     """(ad, id oneki, arama fonksiyonu, detay fonksiyonu) listesi."""
     liste = []
-    for bolge in ayar.get("craigslist_bolgeleri", []):
+    bolgeler = ayar.get("craigslist_bolgeleri", []) if ayar.get("craigslist_aktif", True) else []
+    for bolge in bolgeler:
         liste.append((f"craigslist {bolge}", "cl-", lambda b=bolge: craigslist_ara(b, ayar), craigslist_detay))
-    if ayar.get("offerup_aktif", True):
+    # OfferUp sunucuyu engelliyor; varsayilan olarak sadece ev bilgisayarinda taranir
+    if ayar.get("offerup_aktif", True) and (PC_OFFERUP or not ayar.get("offerup_sadece_pc", True)):
         liste.append(("offerup", "ou-", lambda: offerup_ara(ayar), offerup_detay))
     if ayar.get("ebay_aktif", True) and ayar.get("ebay_app_id") and ayar.get("ebay_cert_id"):
         import ebay
@@ -641,6 +643,26 @@ def bir_tur(ayar, db, ilk_tur):
     TUR_SAYACI["gonderilen"] += gonderilen
 
 
+def bekle(ayar, saniye):
+    """Bir sonraki tura kadar bekler; Telegram'dan /tara gelirse hemen doner."""
+    import telegram_komut
+    if not PC_OFFERUP:
+        if telegram_komut.TARA.wait(saniye):
+            telegram_komut.TARA.clear()
+            log("/tara istegi geldi, hemen taraniyor")
+        return
+    # bilgisayarda: sunucudaki /tara sayacini 30 saniyede bir kontrol et
+    import ayar_paylas
+    son = ayar.get("_tara")
+    bitis = time.time() + saniye
+    while time.time() < bitis:
+        time.sleep(min(30, max(1, bitis - time.time())))
+        yeni = ayar_paylas.sunucudan_al(dict(ayar), log).get("_tara")
+        if son is not None and yeni is not None and yeni != son:
+            log("sunucudan /tara istegi geldi, hemen taraniyor")
+            return
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8")   # Windows konsolunda emoji hatasi olmasin
@@ -685,7 +707,7 @@ def main():
             break
         dk = ayar.get("kontrol_araligi_dakika", 5)
         log(f"{dk} dakika bekleniyor... (durdurmak icin Ctrl+C)")
-        time.sleep(dk * 60)
+        bekle(ayar, dk * 60)
 
 
 if __name__ == "__main__":

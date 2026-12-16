@@ -19,7 +19,7 @@ PAYLASILAN = [
     "min_fiyat", "max_fiyat", "min_yil", "max_mil", "sadece_sahibinden",
     "aranan_modeller", "elenecek_kelimeler", "sari_bayrak_kelimeler", "artı_kelimeler",
     "curbstoner_kelimeler", "kural_min_puan", "ai_min_puan", "hedef_net_kar", "tamir_tamponu",
-    "offerup_sehir", "offerup_yaricap_mil",
+    "offerup_sehir", "offerup_yaricap_mil", "offerup_aktif", "_tara",
 ]
 
 
@@ -37,7 +37,10 @@ def sunucuyu_baslat(ayar_oku, log):
                 self.send_response(404)
                 self.end_headers()
                 return
-            veri = json.dumps({k: a[k] for k in PAYLASILAN if k in a}, ensure_ascii=False).encode()
+            import telegram_komut
+            paylas = {k: a[k] for k in PAYLASILAN if k in a}
+            paylas["_tara"] = telegram_komut.TARA_SAYACI[0]
+            veri = json.dumps(paylas, ensure_ascii=False).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(veri)))

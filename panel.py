@@ -22,7 +22,7 @@ ALANLAR = {
     "kontrol_araligi_dakika": int, "durum_raporu_saat": int,
     "sadece_sahibinden": bool, "sadece_temiz_title": bool,
     "craigslist_bolgeleri": list,
-    "offerup_aktif": bool, "offerup_sehir": str, "offerup_yaricap_mil": int,
+    "craigslist_aktif": bool, "offerup_aktif": bool, "offerup_sehir": str, "offerup_yaricap_mil": int,
     "aranan_modeller": list,
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
