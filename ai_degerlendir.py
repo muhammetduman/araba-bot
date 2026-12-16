@@ -230,10 +230,7 @@ def gemini_degerlendir(ilan, ayar, uyarilar, log):
         except (KeyError, IndexError, ValueError, TypeError):
             log(f"  Gemini cevabi okunamadi ({model})")
             return None
-        for k, v in (("tahmini_satis_fiyati", 0), ("tahmini_tamir_maliyeti", 0), ("tahmini_net_kar", 0),
-                     ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
-                     ("galeri_isareti_fotoda", False), ("saticiya_sorular", [])):
-            sonuc.setdefault(k, v)
+        sonuc = _duzelt(sonuc)
         sonuc["foto_sayisi"] = len(fotolar)
         sonuc["model"] = model
         return sonuc
@@ -325,6 +322,28 @@ def mesaj_ekleri(sonuc):
 
 # ---------------------------------------------------------------- link ile elle puanlama (panelde "Puanla")
 
+def _duzelt(sonuc):
+    """Modelin cevabindaki sayilari/alanlari guvenli hale getirir ("$1,500" -> 1500, null -> 0)."""
+    import re
+    for k in ("tahmini_satis_fiyati", "tahmini_tamir_maliyeti", "tahmini_net_kar"):
+        v = sonuc.get(k)
+        if isinstance(v, (int, float)):
+            sonuc[k] = int(v)
+        else:
+            m = re.search(r"-?\d[\d,]*", str(v or ""))
+            sonuc[k] = int(m.group(0).replace(",", "")) if m else 0
+    m = re.search(r"\d+", str(sonuc.get("puan", "")))
+    sonuc["puan"] = max(1, min(10, int(m.group(0)))) if m else 5
+    for k, v in (("karar", "gonder"), ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
+                 ("gerekce", "")):
+        sonuc[k] = str(sonuc.get(k) or v)
+    if not isinstance(sonuc.get("saticiya_sorular"), list):
+        sonuc["saticiya_sorular"] = [str(sonuc["saticiya_sorular"])] if sonuc.get("saticiya_sorular") else []
+    g = sonuc.get("galeri_isareti_fotoda")
+    sonuc["galeri_isareti_fotoda"] = g if isinstance(g, bool) else str(g).strip().lower() in ("true", "yes", "evet", "1")
+    return sonuc
+
+
 def _metinden_json(yazi):
     """Model cevabindaki JSON'u ayiklar (```json ... ``` icinde de olabilir)."""
     yazi = yazi.strip()
@@ -381,8 +400,7 @@ def gemini_link_ile(ilan, ayar, log):
             aday = r.json()["candidates"][0]
             yazi = "".join(p.get("text", "") for p in aday.get("content", {}).get("parts", []))
             durumlar = _url_durumlari(aday)
-            sonuc = _metinden_json(yazi)
-            sonuc["puan"] = int(sonuc["puan"])
+            sonuc = _duzelt(_metinden_json(yazi))
         except (KeyError, IndexError, ValueError, TypeError):
             return None, "okunamadi"
         basarili = any("SUCCESS" in d.upper() for d in durumlar)

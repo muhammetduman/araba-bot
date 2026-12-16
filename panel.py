@@ -305,6 +305,8 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
         ayar = oku()
         ayar["ai_aktif"] = True
         satirlar, notlar = [], []
+        if link_ile and aciklama:
+            link_ile = False   # aciklama zaten elimizde (Craigslist gibi): linke gerek yok, dogrudan puanlat
         if link_ile:
             # kullanici bu ilan icin 'Puanla'ya bastı: linki Gemini kendi okuyucusuyla acar (tek istek)
             ai, sebep = ai_degerlendir.gemini_link_ile(ilan, ayar, lambda m: notlar.append(m.strip()))
@@ -1019,6 +1021,11 @@ class Isleyici(BaseHTTPRequestHandler):
                 return self._gonder(200, json.dumps({"ok": False, "okunamadi": True, "hata": str(e)}, ensure_ascii=False))
             except (ValueError, json.JSONDecodeError) as e:
                 return self._gonder(200, json.dumps({"ok": False, "hata": str(e)}, ensure_ascii=False))
+            except Exception as e:   # beklenmeyen hata: paneli dusurme, sebebini goster
+                print(f"puanla hatasi: {e!r}", flush=True)
+                return self._gonder(200, json.dumps({"ok": False, "okunamadi": True,
+                                                     "hata": f"Puanlanamadi ({type(e).__name__}). Aciklamayi yapistirip tekrar dene."},
+                                                    ensure_ascii=False))
             return self._gonder(200, json.dumps({"ok": True, "puan": puan, "yorum": yorum}, ensure_ascii=False))
         if yol == "/yeniden":
             yeniden_tarama_iste()
