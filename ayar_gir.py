@@ -15,7 +15,15 @@ sorular = [
 for alan, soru in sorular:
     mevcut = str(ayar.get(alan, "")).strip()
     var = mevcut and "BURAYA" not in mevcut
-    cevap = input(f"{soru}{' [kayitli, degistirmek istemiyorsan Enter]' if var else ''}: ").strip().strip('"')
+    while True:
+        cevap = input(f"{soru}{' [kayitli, degistirmek istemiyorsan Enter]' if var else ''}: ").strip().strip('"')
+        if alan == "telegram_chat_id" and cevap and not cevap.lstrip("-").isdigit():
+            print("  Chat id sadece rakamdan olusur (ornek: 123456789). Token'i degil chat id'yi yapistir.")
+            continue
+        if alan == "telegram_token" and cevap and ":" not in cevap:
+            print("  Token'in ortasinda ':' isareti olmali (ornek: 123456:ABC...). Tekrar dene.")
+            continue
+        break
     if cevap:
         ayar[alan] = cevap
 if str(ayar.get("anthropic_api_key", "")).strip():
