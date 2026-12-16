@@ -402,6 +402,15 @@ def _foto_boyutu(url):
 
 # ---------------------------------------------------------------- filtre
 
+def model_gecer_mi(model, metin):
+    """'cr-v' -> 'crv', 'CR V', 'cr-v'; 'rx 350' -> 'rx350'; 'fit' 'benefit' icinde sayilmaz."""
+    harfler = re.sub(r"[^a-z0-9&]", "", model.lower())
+    if not harfler:
+        return False
+    desen = r"[\s\-/.]?".join(re.escape(h) for h in harfler)
+    return re.search(r"(?<![a-z0-9])" + desen + r"(?![a-z0-9])", metin) is not None
+
+
 def degerlendir(ilan, ayar, db):
     """(gonder_mi, elenme_sebebi, artilar, uyarilar) dondurur."""
     metin = " ".join([ilan["baslik"], ilan.get("aciklama", ""), ilan.get("ozellikler", "")]).lower()
@@ -421,7 +430,7 @@ def degerlendir(ilan, ayar, db):
         return False, f"mil fazla ({ilan['mil']:,})", [], []
 
     modeller = [m.lower() for m in ayar.get("aranan_modeller", [])]
-    if modeller and not any(m in metin for m in modeller):
+    if modeller and not any(model_gecer_mi(m, metin) for m in modeller):
         return False, "aranan model degil", [], []
 
     # bayiler fiyati genelde 95/98/99 ile bitirir (4995, 2998, 3999). Sahibinden satan cogu kisi yuvarlak yazar.
@@ -699,6 +708,8 @@ def main():
         if ayar.get("ayar_paylas", True):
             import ayar_paylas
             ayar_paylas.sunucuyu_baslat(ayarlari_oku, log)
+        import panel
+        panel.sunucuda_baslat(log)
 
     telegram_gonder(ayar, "✅ OfferUp (ev bilgisayari) botu basladi." if PC_OFFERUP
                     else "✅ Araba botu basladi. Ayarlar icin /yardim yaz.")

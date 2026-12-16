@@ -50,6 +50,7 @@ YARDIM = """Komutlar:
 /dealerfiyat ac|kapat - 4995, 2999 gibi bayi fiyatlarini ele
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /ebay ac|kapat - eBay Motors aramasi
+/panel - telefondan ya da bilgisayardan ayar paneline giris linki
 /durum - bot calisiyor mu
 Degisiklikler botun bir sonraki turunda devreye girer."""
 
@@ -105,6 +106,17 @@ def komutu_isle(metin, durum_fn):
             return _kaydet({"hedef_net_kar": arg[0]})
         if komut == "/aralik" and len(arg) == 1:
             return _kaydet({"kontrol_araligi_dakika": arg[0]})
+        if komut == "/panel":
+            if arg and arg[0].lower() in ("kapat", "cikis"):
+                panel.tum_oturumlari_kapat()
+                return "🔒 Panel butun cihazlarda kapatildi. Yeniden girmek icin /panel yaz."
+            link = panel.giris_linki_uret(a)
+            if not link:
+                return ("Panel henuz kurulmamis. Sunucuda bir kez su komutu calistir:\n"
+                        "cd ~/araba-bot && git pull && bash panel_kurulum.sh")
+            return ("🔑 Ayar paneline giris linkin (10 dakika gecerli, tek kullanimlik):\n" + link +
+                    "\n\nHangi cihazda acarsan o cihazda 30 gun girisli kalir. Linki kimseyle paylasma."
+                    "\nButun cihazlardan cikmak icin: /panel kapat")
         if komut == "/tara":
             TARA_SAYACI[0] += 1
             TARA.set()
@@ -172,7 +184,7 @@ def dinlemeye_basla(log, durum_fn):
                     cevap = komutu_isle(m["text"], durum_fn)
                     if cevap:
                         requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                                      data={"chat_id": sahip, "text": cevap}, timeout=30)
+                                      data={"chat_id": sahip, "text": cevap, "disable_web_page_preview": True}, timeout=30)
                         log(f"Telegram komutu: {m['text'][:60]}")
             except (requests.RequestException, ValueError) as e:
                 log(f"Telegram dinleme hatasi: {e}")

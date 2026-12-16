@@ -6,3 +6,5 @@ debug*.html
 kesif_*
 __pycache__/
 .venv/
+panel_oturumlar.json
+*.tmp

@@ -17,3 +17,10 @@ bash sunucu_kurulum.sh
 Filtreleri Telegram'dan değiştir: botuna `/yardim` yaz.
 
 `config.json` (token ve API anahtarı) depoya **eklenmez**.
+
+## Ayar paneli (telefondan da)
+
+Sunucuda bir kez: `cd ~/araba-bot && git pull && bash panel_kurulum.sh`
+
+Sonra Telegram'da bota `/panel` yaz. Gelen linke dokun, "Panele gir" de. O cihazda 30 gun girisli kalirsin.
+Butun cihazlardan cikmak icin `/panel kapat`. Bilgisayarda `5_ayarlar_paneli.bat` ayni paneli acar.
