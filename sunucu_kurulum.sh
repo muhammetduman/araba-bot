@@ -10,9 +10,10 @@ sudo apt-get install -y python3 python3-venv
 python3 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 
-if [ ! -f config.json ]; then
-  cp config.example.json config.json
-  echo "config.json olusturuldu. Telegram token ve chat id'yi yazman lazim:  nano config.json"
+if [ ! -f config.json ] || grep -q BURAYA config.json; then
+  echo
+  echo "Simdi birkac bilgi soracagim. Kopyaladigin yaziyi yapistirmak icin sag tik ya da Ctrl+Shift+V."
+  .venv/bin/python ayar_gir.py
 fi
 
 sudo tee /etc/systemd/system/araba-bot.service >/dev/null <<UNIT
@@ -33,7 +34,8 @@ WantedBy=multi-user.target
 UNIT
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now araba-bot
+sudo systemctl enable araba-bot
+sudo systemctl restart araba-bot
 echo
 echo "Bot servis olarak calisiyor. Durumu gormek icin:  sudo systemctl status araba-bot"
 echo "Kayitlari izlemek icin:  tail -f $KLASOR/bot_log.txt"

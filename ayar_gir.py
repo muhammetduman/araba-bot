@@ -1,0 +1,25 @@
+# -*- coding: utf-8 -*-
+"""Sunucuda config.json'u soru sorarak doldurur. Bos birakilan alan eski degerinde kalir."""
+import json
+from pathlib import Path
+
+KLASOR = Path(__file__).resolve().parent
+dosya = KLASOR / "config.json"
+ayar = json.loads((dosya if dosya.exists() else KLASOR / "config.example.json").read_text(encoding="utf-8-sig"))
+
+sorular = [
+    ("telegram_token", "Telegram token (bilgisayarindaki config.json'da 'telegram_token' satiri)"),
+    ("telegram_chat_id", "Telegram chat id (ayni dosyada 'telegram_chat_id' satiri)"),
+    ("anthropic_api_key", "Anthropic API anahtari (yoksa Enter'a bas, sonra Telegram'dan /foto ile acarsin)"),
+]
+for alan, soru in sorular:
+    mevcut = str(ayar.get(alan, "")).strip()
+    var = mevcut and "BURAYA" not in mevcut
+    cevap = input(f"{soru}{' [kayitli, degistirmek istemiyorsan Enter]' if var else ''}: ").strip().strip('"')
+    if cevap:
+        ayar[alan] = cevap
+if str(ayar.get("anthropic_api_key", "")).strip():
+    ayar["foto_kontrol_aktif"] = True
+
+dosya.write_text(json.dumps(ayar, ensure_ascii=False, indent=2), encoding="utf-8")
+print("config.json kaydedildi.")
