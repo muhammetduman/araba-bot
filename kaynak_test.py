@@ -11,6 +11,8 @@ SITELER = {
     "Public Surplus": ["https://www.publicsurplus.com/", "https://www.publicsurplus.com/sms/browse/cataucs?catid=4"],
     "Municibid": ["https://municibid.com/", "https://municibid.com/Browse/C160881/Vehicles"],
     "GovPlanet": ["https://www.govplanet.com/", "https://www.govplanet.com/for-sale/Automobiles"],
+    "Coast CCU": ["https://coastccu.org/", "https://coastccu.org/hot-deals/"],
+    "Acadia FCU": ["https://acadiafcu.org/", "https://acadiafcu.org/services/acadia-classifieds"],
 }
 for ad, adresler in SITELER.items():
     rp = urllib.robotparser.RobotFileParser()
