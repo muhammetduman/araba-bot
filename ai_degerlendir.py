@@ -53,8 +53,15 @@ the same score):
   problem, frame rust, salvage/rebuilt title -> at most 2.
 - Clamp to 1-10. karar is "gonder" only when puan is 6 or more and no cap applied.
 
-Estimate resale value from your general knowledge of private-party prices for that year, make,
-model and mileage in New England. Say so when you are unsure. Be strict: send only listings
+Market price (the buyer wants this for EVERY listing, also the ones you pass):
+- piyasa_fiyati_alt / piyasa_fiyati_ust: realistic private-party price range in New England for this
+  exact year, make, model (trim/engine if known) and mileage, in its CURRENT condition, with the visible
+  or stated problems (rust, damage, warning lights, needed repairs) already taken into account.
+- tahmini_satis_fiyati: what the buyer could realistically sell it for privately after doing the repairs.
+- tahmini_tamir_maliyeti: DIY parts cost for the stated or visible problems (0 if none known).
+- tahmini_net_kar: tahmini_satis_fiyati - asking price - tahmini_tamir_maliyeti (can be negative).
+- piyasa_notu: one short Turkish sentence on how you got the price (year, miles, problems).
+Use your general knowledge of private-party prices; be conservative, and say so in piyasa_notu when unsure. Be strict: send only listings
 that are worth the buyer's time. Write "gerekce" in Turkish, two short sentences.
 Write "saticiya_sorular" in English, ready to send to the seller, at most 3 questions."""
 
@@ -66,6 +73,9 @@ SEMA = {
         "tahmini_satis_fiyati": {"type": "integer"},
         "tahmini_tamir_maliyeti": {"type": "integer"},
         "tahmini_net_kar": {"type": "integer"},
+        "piyasa_fiyati_alt": {"type": "integer"},
+        "piyasa_fiyati_ust": {"type": "integer"},
+        "piyasa_notu": {"type": "string"},
         "motor_sanziman_riski": {"type": "string", "enum": ["dusuk", "orta", "yuksek", "bilinmiyor"]},
         "satici_tipi": {"type": "string", "enum": ["sahibinden", "curbstoner_suphesi", "bayi"]},
         "galeri_isareti_fotoda": {"type": "boolean"},
@@ -73,7 +83,7 @@ SEMA = {
         "saticiya_sorular": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["karar", "puan", "tahmini_satis_fiyati", "tahmini_tamir_maliyeti", "tahmini_net_kar",
-                 "motor_sanziman_riski", "satici_tipi", "galeri_isareti_fotoda", "gerekce",
+                 "piyasa_fiyati_alt", "piyasa_fiyati_ust", "piyasa_notu", "motor_sanziman_riski", "satici_tipi", "galeri_isareti_fotoda", "gerekce",
                  "saticiya_sorular"],
     "additionalProperties": False,
 }
@@ -310,21 +320,14 @@ def degerlendir(ilan, ayar, uyarilar, log):
     except json.JSONDecodeError:
         log("  yapay zeka cevabi okunamadi")
         return None
-    sonuc = kurallari_uygula(sonuc, uyarilar)
+    sonuc = kurallari_uygula(_duzelt(sonuc), uyarilar)
     sonuc["foto_sayisi"] = len(fotolar)
     return sonuc
 
 
 def mesaj_ekleri(sonuc):
-    """Telegram mesajina eklenecek satirlar."""
-    ilk = [f"🤖 Puan {sonuc['puan']}/10"]
-    if sonuc.get("tahmini_satis_fiyati"):
-        ilk.append(f"tahmini satis ${sonuc['tahmini_satis_fiyati']:,}")
-    if sonuc.get("tahmini_tamir_maliyeti"):
-        ilk.append(f"tamir ${sonuc['tahmini_tamir_maliyeti']:,}")
-    if sonuc.get("tahmini_net_kar"):
-        kar = sonuc["tahmini_net_kar"]
-        ilk.append(f"net kar ~{'-' if kar < 0 else ''}${abs(kar):,}")
+    """Telegram mesajina eklenecek satirlar (piyasa fiyati ve kar satirlari piyasa.py'de)."""
+    ilk = [f"🤖 Yapay zeka puani {sonuc['puan']}/10"]
     satirlar = [
         " · ".join(ilk),
         f"🔧 Motor/sanziman riski: {sonuc['motor_sanziman_riski']} · satici: {sonuc['satici_tipi']}"
@@ -341,7 +344,8 @@ def mesaj_ekleri(sonuc):
 def _duzelt(sonuc):
     """Modelin cevabindaki sayilari/alanlari guvenli hale getirir ("$1,500" -> 1500, null -> 0)."""
     import re
-    for k in ("tahmini_satis_fiyati", "tahmini_tamir_maliyeti", "tahmini_net_kar"):
+    for k in ("tahmini_satis_fiyati", "tahmini_tamir_maliyeti", "tahmini_net_kar",
+              "piyasa_fiyati_alt", "piyasa_fiyati_ust"):
         v = sonuc.get(k)
         if isinstance(v, (int, float)):
             sonuc[k] = int(v)
@@ -351,7 +355,7 @@ def _duzelt(sonuc):
     m = re.search(r"\d+", str(sonuc.get("puan", "")))
     sonuc["puan"] = max(1, min(10, int(m.group(0)))) if m else 5
     for k, v in (("karar", "gonder"), ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
-                 ("gerekce", "")):
+                 ("gerekce", ""), ("piyasa_notu", "")):
         sonuc[k] = str(sonuc.get(k) or v)
     if not isinstance(sonuc.get("saticiya_sorular"), list):
         sonuc["saticiya_sorular"] = [str(sonuc["saticiya_sorular"])] if sonuc.get("saticiya_sorular") else []
@@ -407,7 +411,8 @@ def gemini_link_ile(ilan, ayar, log, uyarilar=None):
              f"What the search results already showed: {json.dumps(bilinen, ensure_ascii=False)}\n\n"
              "Evaluate it as described. Reply with ONLY a JSON object with these keys: "
              "karar (\"gonder\" or \"ele\"), puan (1-10 integer), tahmini_satis_fiyati, tahmini_tamir_maliyeti, "
-             "tahmini_net_kar (integers, dollars), motor_sanziman_riski (dusuk/orta/yuksek/bilinmiyor), "
+             "tahmini_net_kar, piyasa_fiyati_alt, piyasa_fiyati_ust (integers, dollars), "
+             "piyasa_notu (Turkish, one sentence), motor_sanziman_riski (dusuk/orta/yuksek/bilinmiyor), "
              "satici_tipi (sahibinden/curbstoner_suphesi/bayi), galeri_isareti_fotoda (boolean), "
              "gerekce (Turkish, two short sentences), saticiya_sorular (English, max 3), "
              "sayfa_okundu (true only if you actually read the seller's description on the page), "

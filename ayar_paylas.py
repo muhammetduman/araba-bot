@@ -35,7 +35,8 @@ def anahtar(ayar):
 
 
 ILAN_SUTUNLARI = ["id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
-                  "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum"]
+                  "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum",
+                  "piyasa", "kar"]
 
 
 def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
@@ -63,7 +64,7 @@ def sunucuyu_baslat(ayar_oku, log, db_yolu=None):
                         continue   # sadece OfferUp ilanlarini kabul et
                     # elle puanlanan ilanin puani/yorumu bilgisayardan gelen veriyle ezilmesin
                     guncelle = ", ".join(
-                        f"{k}=excluded.{k}" if k not in ("puan", "ozet", "yorum", "degerlendirme", "gonderildi", "elenme_sebebi") else
+                        f"{k}=excluded.{k}" if k not in ("puan", "ozet", "yorum", "degerlendirme", "gonderildi", "elenme_sebebi", "piyasa", "kar") else
                         f"{k}=CASE WHEN ilanlar.degerlendirme LIKE 'elle%' OR (ilanlar.degerlendirme LIKE '%yapay zeka%' "
                         f"AND COALESCE(excluded.degerlendirme,'') NOT LIKE '%yapay zeka%') THEN ilanlar.{k} ELSE excluded.{k} END"
                         for k in ILAN_SUTUNLARI if k != "id")

@@ -207,6 +207,7 @@ SIRALAMA = {
     "fiyat_azalan": "fiyat IS NULL, fiyat DESC",
     "mil": "mil IS NULL, mil ASC",
     "yil": "yil IS NULL, yil DESC",
+    "kar": "kar IS NULL, kar DESC, puan DESC",
 }
 
 
@@ -250,10 +251,11 @@ def ilanlari_listele(sorgu):
     try:
         sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
         alanlar = [c for c in ("id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
-                               "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum")
+                               "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum",
+                               "piyasa", "kar")
                    if c in sutunlar]
         sirala = SIRALAMA.get(al("sirala", "yeni"), SIRALAMA["yeni"])
-        if "puan" not in sutunlar:
+        if "puan" not in sutunlar or ("kar" not in sutunlar and al("sirala") == "kar"):
             sirala = SIRALAMA["yeni"]
         toplam = db.execute(f"SELECT COUNT(*) FROM ilanlar WHERE {nerede}", deger).fetchone()[0]
         satirlar = db.execute(f"SELECT {', '.join(alanlar)} FROM ilanlar WHERE {nerede} ORDER BY {sirala} "
@@ -274,6 +276,7 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
     import sqlite3
     import ai_degerlendir
     import kural_puan
+    import piyasa
     if not VERITABANI.exists():
         raise ValueError("Veritabani yok")
     db = sqlite3.connect(VERITABANI, timeout=30)
@@ -339,7 +342,8 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             ozet, tur = ai.get("gerekce"), "elle (yapay zeka + bot)"
             satirlar = [f"⭐ Ortak puan {puan}/10  (yapay zeka {ai['puan']}" + ("" if erisilemez else f", bot {kp}") + ")"
                         + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if fark else "")]
-            satirlar += satir_on + ai_degerlendir.mesaj_ekleri(ai)
+            pz = piyasa.hesapla(ilan, ai, db, ayar)
+            satirlar += satir_on + pz["satirlar"] + ai_degerlendir.mesaj_ekleri(ai)
             if not erisilemez:
                 if arti:
                     satirlar.append("📊 Bot 👍 " + ", ".join(arti))
@@ -353,7 +357,8 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             p, arti, eksi = kural_puan.puanla(ilan, uyarilar)
             puan, tur = p, "elle (kural)"
             ozet = "; ".join(x for x in (arti and "+ " + ", ".join(arti[:4]), eksi and "- " + ", ".join(eksi[:4])) if x)
-            satirlar = [f"📊 Puan {p}/10 (ucretsiz puanlama)"]
+            pz = piyasa.hesapla(ilan, None, db, ayar)
+            satirlar = [f"📊 Puan {p}/10 (ucretsiz puanlama)"] + pz["satirlar"]
             if arti:
                 satirlar.append("👍 " + ", ".join(arti))
             if eksi:
@@ -364,8 +369,9 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
         yorum = "\n".join(satirlar)
         if id_ is None:
             return puan, yorum, baslik, False
-        db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme=?, aciklama=CASE WHEN ?<>'' THEN ? ELSE aciklama END "
-                   "WHERE id=?", (puan, ozet, yorum, tur, aciklama, aciklama, id_))
+        db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme=?, aciklama=CASE WHEN ?<>'' THEN ? ELSE aciklama END, "
+                   "piyasa=?, kar=? WHERE id=?",
+                   (puan, ozet, yorum, tur, aciklama, aciklama, pz["piyasa"] or 0, pz["kar"], id_))
         db.commit()
         return puan, yorum, baslik, True
     finally:
@@ -492,6 +498,7 @@ SAYFA = r"""<!DOCTYPE html>
   .puanla-kutu .satirlar { display:flex; gap:8px; align-items:center; margin-top:6px; } .puanla-kutu small { color:var(--soluk); }
   .rozet { display:inline-block; min-width:42px; text-align:center; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; margin-right:6px; }
   .rozet.y { background:#dcfce7; color:#166534; } .rozet.o { background:#fef3c7; color:#92400e; } .rozet.d { background:#fee2e2; color:#991b1b; } .rozet.n { background:var(--alan); color:var(--soluk); }
+  .piyasa { font-size:13px; margin-top:2px; } .kar { font-weight:700; } .kar.y { color:#15803d; } .kar.o { color:#b45309; } .kar.d { color:#b91c1c; }
   .ozet-satir { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:12px 0 4px; color:var(--soluk); font-size:14px; }
   details summary { cursor:pointer; color:var(--ana); font-size:14px; font-weight:550; margin-top:12px; }
   .not { color:var(--soluk); font-size:13px; margin:8px 0 0; }
@@ -505,7 +512,7 @@ SAYFA = r"""<!DOCTYPE html>
 <section class="kart genis">
   <div class="araclar">
     <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option><option value="yorumlanan">Puanladiklarim</option></select>
-    <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option></select>
+    <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option><option value="kar">En karli</option></select>
     <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="diger">Ihale ve diger</option></select>
     <select id="f_gun"><option value="3">Son 3 gun</option><option value="7">Son 7 gun</option><option value="14" selected>Son 14 gun</option><option value="60">Son 60 gun</option></select>
   </div>
@@ -825,6 +832,12 @@ document.querySelectorAll(".sekme").forEach(b => b.onclick = () => {
   document.querySelector(".alt-cubuk").hidden = ilan;
   if (ilan) ilanlariGetir(true);
 });
+function para(n) { return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString(); }
+function karSatiri(i) {
+  if (!i.piyasa && i.kar == null) return "";
+  const k = i.kar == null ? "" : ` · <span class="kar ${i.kar >= 1000 ? "y" : i.kar > 0 ? "o" : "d"}">kar ~${para(i.kar)}</span>`;
+  return `<div class="piyasa">💰 ${i.piyasa ? "piyasa ~" + para(i.piyasa) : "piyasa ?"}${k}</div>`;
+}
 function rozet(p) {
   if (p == null) return '<span class="rozet n">-</span>';
   return `<span class="rozet ${p >= 7 ? "y" : p >= 5 ? "o" : "d"}">${p}/10</span>`;
@@ -852,6 +865,7 @@ async function ilanlariGetir(bastan) {
       el.innerHTML = (i.foto ? `<img loading="lazy" referrerpolicy="no-referrer" src="${kacis(i.foto)}" alt="">` : '<div class="resimsiz">🚗</div>') +
         `<div class="govde"><a class="baslik-bag" href="${kacis(i.link)}" target="_blank" rel="noopener noreferrer">${rozet(i.puan)}${kacis(i.baslik)}</a>
          <div class="bilgi"><span class="fiyat">${kacis(bilgi[0])}</span> · ${kacis(bilgi.slice(1).join(" · "))}</div>
+         ${karSatiri(i)}
          ${!i.gonderildi && i.elenme_sebebi ? `<div class="neden">❌ ${kacis(i.elenme_sebebi)}</div>` : ""}
          ${i.yorum ? `<div class="yorum">${kacis(i.yorum)}</div>` : (i.gonderildi && i.ozet ? `<div class="neden">${kacis(i.ozet)}</div>` : "")}</div>`;
       const pb = document.createElement("button"); pb.type = "button"; pb.className = "ikincil puanla-bag";

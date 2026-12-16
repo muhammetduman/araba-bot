@@ -23,6 +23,7 @@ from bs4 import BeautifulSoup
 
 import ai_degerlendir
 import kural_puan
+import piyasa
 
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
@@ -125,7 +126,8 @@ def veritabani_ac():
     )""")
     sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
     for sutun, tip in (("aciklama", "TEXT"), ("puan", "INTEGER"), ("mil", "INTEGER"), ("yil", "INTEGER"),
-                       ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT"), ("yorum", "TEXT")):
+                       ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT"), ("yorum", "TEXT"),
+                       ("piyasa", "INTEGER"), ("kar", "INTEGER")):
         if sutun not in sutunlar:   # eski veritabanina yeni sutun ekle
             db.execute(f"ALTER TABLE ilanlar ADD COLUMN {sutun} {tip}")
     db.execute("CREATE TABLE IF NOT EXISTS meta (anahtar TEXT PRIMARY KEY, deger TEXT)")
@@ -156,13 +158,14 @@ def ilan_kaydet(db, ilan, gonderildi, sebep):
     yil = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", ilan.get("baslik") or "")
     db.execute("""INSERT OR REPLACE INTO ilanlar
         (id, kaynak, baslik, fiyat, konum, link, telefon, ilk_gorulme, son_gorulme, gonderildi, elenme_sebebi,
-         aciklama, puan, mil, yil, foto, ozet, degerlendirme, yorum)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+         aciklama, puan, mil, yil, foto, ozet, degerlendirme, yorum, piyasa, kar)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (ilan["id"], ilan["kaynak"], ilan["baslik"], ilan["fiyat"], ilan["konum"],
          ilan["link"], ilan.get("telefon"), eski[0] if eski else simdi, simdi, int(gonderildi), sebep,
          ((ilan.get("aciklama") or "") + " || " + (ilan.get("ozellikler") or "")).strip(" |"),
          puan, ilan.get("mil"), int(yil.group(1)) if yil else None,
-         (ilan.get("fotolar") or [None])[0], ozet, degerlendirme, ilan.get("yorum")))
+         (ilan.get("fotolar") or [None])[0], ozet, degerlendirme, ilan.get("yorum"),
+         (ilan.get("piyasa") or {}).get("piyasa"), (ilan.get("piyasa") or {}).get("kar")))
     db.commit()
 
 
@@ -567,6 +570,8 @@ def yorum_satirlari(ilan, artilar, uyarilar):
         satirlar.append(f"⭐ Ortak puan {ilan['ortak']}/10  (yapay zeka {ilan['ai']['puan']}"
                         + (f", bot {k[0]}" if k and not ilan.get("aciklama_erisilemez") else "") + ")"
                         + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if ilan.get("fark_buyuk") else ""))
+    if ilan.get("piyasa"):
+        satirlar.extend(ilan["piyasa"]["satirlar"])
     if ilan.get("ai"):
         satirlar.extend(ai_degerlendir.mesaj_ekleri(ilan["ai"]))
         if ilan.get("kural") and not ilan.get("aciklama_erisilemez"):
@@ -644,8 +649,11 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
         return
     satirlar = db.execute(
         "SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, elenme_sebebi FROM ilanlar "
-        "WHERE (gonderildi=1 OR elenme_sebebi LIKE 'puan dusuk%') AND COALESCE(degerlendirme,'') NOT LIKE '%yapay zeka%' "
-        "AND son_gorulme >= ? ORDER BY son_gorulme DESC LIMIT ?",
+        "WHERE (gonderildi=1 OR elenme_sebebi LIKE 'puan dusuk%' OR elenme_sebebi LIKE 'ortak puan dusuk%' "
+        "OR elenme_sebebi LIKE 'yapay zeka eledi%') "
+        "AND (COALESCE(degerlendirme,'') NOT LIKE '%yapay zeka%' OR (piyasa IS NULL AND kar IS NULL)) "
+        "AND COALESCE(degerlendirme,'') NOT LIKE 'elle%' "
+        "AND son_gorulme >= ? ORDER BY gonderildi DESC, son_gorulme DESC LIMIT ?",
         ((datetime.now() - timedelta(days=14)).isoformat(timespec="seconds"), en_fazla)).fetchall()
     for (id_, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, sebep_eski) in satirlar:
         aciklama = (aciklama or "").split(" || ")[0].strip()
@@ -662,9 +670,11 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
         ilan["ortak"], ilan["fark_buyuk"] = kural_puan.birlestir(ai["puan"], kp, ilan["aciklama_erisilemez"])
         uygun = not (ai["karar"] != "gonder" and ai["puan"] <= 3) and ilan["ortak"] >= int(ayar.get("ai_min_puan", 6))
         sebep = None if uygun else f"ortak puan dusuk ({ilan['ortak']}/10, yapay zeka {ai['puan']}, bot {kp}): {ai['gerekce']}"
+        pz = piyasa.hesapla(ilan, ai, db, ayar)
         ilan["yorum"] = "\n".join(yorum_satirlari(ilan, [], uyarilar))
         db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme='yapay zeka + bot', gonderildi=?, "
-                   "elenme_sebebi=? WHERE id=?", (ilan["ortak"], ai.get("gerekce"), ilan["yorum"], int(uygun), sebep, id_))
+                   "elenme_sebebi=?, piyasa=?, kar=? WHERE id=?",
+                   (ilan["ortak"], ai.get("gerekce"), ilan["yorum"], int(uygun), sebep, pz["piyasa"] or 0, pz["kar"], id_))
         db.commit()
         log(f"  yapay zeka sonradan puanladi: {baslik[:45]} -> ortak {ilan['ortak']}/10")
 
@@ -780,6 +790,7 @@ def bir_tur(ayar, db, ilk_tur):
                         uyarilar.append("fotografta galeri/bayi isareti olabilir")
                 elif aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
                     gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
+                piyasa.hesapla(ilan, ai, db, ayar)   # piyasa fiyati + kar (Gemini + botun benzer ilanlari)
             ilan["yorum"] = "\n".join(yorum_satirlari(ilan, artilar, uyarilar))
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder and yeniden:
@@ -806,7 +817,9 @@ def bir_tur(ayar, db, ilk_tur):
             satirlar.append("\nEn iyileri:")
             for i in uygunlar[:8]:
                 satirlar.append(f"• {_puan(i)}/10 · {i['baslik'][:45]} · "
-                                f"{'$' + format(i['fiyat'], ',') if i.get('fiyat') else 'fiyat yok'}\n  {i['link']}")
+                                f"{'$' + format(i['fiyat'], ',') if i.get('fiyat') else 'fiyat yok'}"
+                                + (f" · kar ~${(i.get('piyasa') or {})['kar']:,}" if (i.get('piyasa') or {}).get('kar') is not None else "")
+                                + f"\n  {i['link']}")
         satirlar.append("\nHepsini siralayip gormek icin panelde 'Ilanlar' sekmesine bak (/panel).")
         telegram_gonder(ayar, "\n".join(satirlar))
     log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi gonderildi" + (f", bastan taramada {bakilan} ilan" if yeniden else ""))
