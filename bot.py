@@ -24,7 +24,7 @@ from bs4 import BeautifulSoup
 
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
-VERITABANI = KLASOR / "ilanlar.db"
+VERITABANI = KLASOR / ("ilanlar_offerup_pc.db" if "--offerup-pc" in sys.argv else "ilanlar.db")
 
 TARAYICI = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -39,9 +39,16 @@ TELEFON_DESENI = re.compile(r"\(?\b(\d{3})\)?[\s.\-]*(\d{3})[\s.\-]*(\d{4})\b")
 
 # ---------------------------------------------------------------- yardimcilar
 
+PC_OFFERUP = "--offerup-pc" in sys.argv
+
+
 def ayarlari_oku():
     with open(AYAR_DOSYASI, encoding="utf-8-sig") as f:
-        return json.load(f)
+        ayar = json.load(f)
+    if PC_OFFERUP:
+        # ev bilgisayarinda sadece OfferUp'a bakar; gerisini sunucu yapiyor
+        ayar.update(craigslist_bolgeleri=[], offerup_aktif=True, eposta_aktif=False, ebay_aktif=False)
+    return ayar
 
 
 LOG_DOSYASI = KLASOR / "bot_log.txt"
@@ -610,7 +617,7 @@ def durum_raporu(ayar, db):
         TUR_SAYACI.setdefault("son_rapor", simdi)
         return
     toplam = db.execute("SELECT COUNT(*) FROM ilanlar").fetchone()[0]
-    telegram_gonder(ayar, f"🟢 Bot calisiyor. Son {saat} saatte {TUR_SAYACI['tur']} tur, "
+    telegram_gonder(ayar, f"🟢 {'OfferUp (PC) botu' if PC_OFFERUP else 'Bot'} calisiyor. Son {saat} saatte {TUR_SAYACI['tur']} tur, "
                           f"{TUR_SAYACI['yeni']} yeni ilan, {TUR_SAYACI['gonderilen']} gonderildi, "
                           f"{TUR_SAYACI['hata']} hata. Veritabaninda {toplam} ilan var.")
     TUR_SAYACI.update(tur=0, yeni=0, gonderilen=0, hata=0, son_rapor=simdi)
@@ -709,7 +716,7 @@ def main():
         log("Ilk calistirma: mevcut ilanlar kaydediliyor, sadece bundan sonra cikan YENI ilanlar gonderilecek.")
         log("(Mevcut ilanlari da filtreden gecirip gormek icin:  py bot.py --tek --hepsi)")
 
-    if not tek:
+    if not tek and not PC_OFFERUP:   # komutlari sadece sunucudaki bot dinler, ikisi cakismasin
         import telegram_komut
 
         def durum():
@@ -718,7 +725,8 @@ def main():
                    f"\nSon rapordan beri {TUR_SAYACI['tur']} tur, {TUR_SAYACI['gonderilen']} ilan gonderildi."
         telegram_komut.dinlemeye_basla(log, durum)
 
-    telegram_gonder(ayar, "✅ Araba botu basladi. Ayarlar icin /yardim yaz.")
+    telegram_gonder(ayar, "✅ OfferUp (ev bilgisayari) botu basladi." if PC_OFFERUP
+                    else "✅ Araba botu basladi. Ayarlar icin /yardim yaz.")
     while True:
         try:
             ayar = ayarlari_oku()   # ayar panelinden yapilan degisiklikler her turda devreye girer
