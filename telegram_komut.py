@@ -54,6 +54,7 @@ YARDIM = """Komutlar:
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /ebay ac|kapat - eBay Motors aramasi
 /panel - telefondan ya da bilgisayardan ayar paneline giris linki
+/guncelle - botu en son surume gunceller ve yeniden baslatir
 /durum - bot calisiyor mu
 Degisiklikler botun bir sonraki turunda devreye girer."""
 
@@ -83,6 +84,34 @@ def _kaydet(degisiklik):
         return "❌ " + ". ".join(hatalar)
     panel.yaz(ayar)
     return "✅ Kaydedildi, bir sonraki turda devreye girer."
+
+
+def _guncelle():
+    """GitHub'daki son surumu ceker; degisiklik varsa botu yeniden baslatir (systemd tekrar acar)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    klasor = Path(__file__).resolve().parent
+    try:
+        once = subprocess.run(["git", "rev-parse", "HEAD"], cwd=klasor, capture_output=True, text=True, timeout=30).stdout.strip()
+        cekme = subprocess.run(["git", "pull", "--ff-only"], cwd=klasor, capture_output=True, text=True, timeout=120)
+        sonra = subprocess.run(["git", "rev-parse", "HEAD"], cwd=klasor, capture_output=True, text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"❌ Guncelleme yapilamadi: {e}"
+    if cekme.returncode != 0:
+        return "❌ Guncelleme yapilamadi:\n" + (cekme.stderr or cekme.stdout)[-800:]
+    if once == sonra:
+        return "✅ Bot zaten en son surumde."
+    degisen = subprocess.run(["git", "diff", "--name-only", once, sonra], cwd=klasor,
+                             capture_output=True, text=True, timeout=30).stdout.split()
+    if "requirements.txt" in degisen:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"],
+                       cwd=klasor, capture_output=True, timeout=600)
+    # cevabi gonderdikten sonra kapan; systemd botu ~30 saniye icinde yeni surumle tekrar acar
+    threading.Timer(5, lambda: os._exit(0)).start()
+    return (f"⬇️ Yeni surum indirildi ({len(degisen)} dosya degisti: {', '.join(degisen[:8])}).\n"
+            "🔄 Bot 30-40 saniye icinde yeniden baslayacak. 'Araba botu basladi' mesaji gelince hazir.")
 
 
 def komutu_isle(metin, durum_fn):
@@ -147,6 +176,8 @@ def komutu_isle(metin, durum_fn):
             except ValueError as e:
                 return "❌ " + str(e)
             return f"🚗 {baslik}\n{yorum}" + ("\n\n(Panelde de bu ilanin altina kaydedildi.)" if kaydedildi else "")
+        if komut == "/guncelle":
+            return _guncelle()
         if komut == "/yeniden":
             panel.yeniden_tarama_iste()
             return ("🔄 Bastan tarama istendi. Bulunan butun ilanlar yeni kurallara gore yeniden degerlendirilecek. "
