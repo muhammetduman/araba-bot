@@ -11,7 +11,7 @@ import hashlib
 import re
 import sys
 import urllib.robotparser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -30,6 +30,29 @@ VARSAYILAN_SAYFALAR = [
 ]
 
 YIL = re.compile(r"\b(19[89]\d|20[0-4]\d)\b")
+
+# ihale sitelerinde kar kuregi, jenerator, motosiklet gibi seyler de var; sadece binek arac/pikap al
+MARKALAR = re.compile(r"\b(toyota|honda|ford|chevrolet|chevy|nissan|subaru|hyundai|kia|mazda|volkswagen|vw|"
+                      r"jeep|dodge|ram|gmc|buick|chrysler|mitsubishi|lexus|acura|infiniti|volvo|bmw|audi|"
+                      r"mercedes|cadillac|lincoln|mini|saturn|pontiac|mercury|scion|tesla|saab|suzuki|"
+                      r"genesis|fiat|land rover|porsche|isuzu)\b", re.I)
+ARAC_DEGIL = re.compile(r"\b(plow|mower|generator|trailer|tandem|dump|motorcycle|atv|utv|snowmobile|boat|"
+                        r"bus|ambulance|fire truck|emergency vehicle|forklift|tractor|excavator|loader|"
+                        r"sweeper|backhoe|skid steer|police interceptor|parts only|engine only|"
+                        r"f-?[4-7]50|e-?350|e-?450|box truck|cutaway)\b", re.I)
+
+
+def arac_mi(baslik):
+    return bool(MARKALAR.search(baslik)) and not ARAC_DEGIL.search(baslik)
+
+
+def _yonlendirmeyi_ac(link):
+    """'speed-bump/?url=...' gibi dis link uyarisi sayfalarini asil adrese cevirir."""
+    q = parse_qs(urlsplit(link).query)
+    for anahtar in ("url", "u", "target", "redirect"):
+        if q.get(anahtar, [""])[0].startswith("http"):
+            return q[anahtar][0]
+    return link
 FIYAT = re.compile(r"\$\s?(\d{1,3}(?:,\d{3})+|\d{3,6})(?!\d)")
 _robots = {}
 
@@ -59,9 +82,9 @@ def sayfa_ilanlari(ad, url):
     ilanlar = {}
     for a in sayfa.find_all("a", href=True):
         yazi = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
-        if not YIL.search(yazi) or len(yazi) < 8 or len(yazi) > 160:
+        if not YIL.search(yazi) or len(yazi) < 8 or len(yazi) > 160 or not arac_mi(yazi):
             continue
-        link = urljoin(url, a["href"]).split("#")[0]
+        link = _yonlendirmeyi_ac(urljoin(url, a["href"]).split("#")[0])
         if link.rstrip("/") == url.rstrip("/"):
             continue
         # fiyat: linkin icinde ya da yakinindaki kutuda
@@ -95,7 +118,7 @@ def sayfa_ilanlari(ad, url):
     if not ilanlar:
         for satir in sayfa.get_text("\n", strip=True).splitlines():
             satir = satir.strip()
-            if YIL.search(satir) and 10 <= len(satir) <= 200 and re.search(r"[A-Za-z]{3,}", satir):
+            if YIL.search(satir) and 10 <= len(satir) <= 200 and arac_mi(satir):
                 kimlik = hashlib.sha1((url + satir).encode()).hexdigest()[:16]
                 fiyat = FIYAT.search(satir)
                 ilanlar[kimlik] = {
@@ -122,6 +145,7 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"{s['ad']}: HATA {e}")
             continue
-        print(f"{s['ad']}: {len(bulunan)} ilan")
+        print(f"{s['ad']}: {len(bulunan)} ilan"
+              + ("  (sayfa ilanlari muhtemelen JavaScript ile yukluyor, bot goremiyor)" if not bulunan else ""))
         for i in bulunan[:4]:
             print(f"   - {i['baslik'][:70]} | {i['fiyat']} | {i['link'][:70]}")
