@@ -288,3 +288,79 @@ def mesaj_ekleri(sonuc):
     if sonuc.get("saticiya_sorular"):
         satirlar.append("❓ Saticiya sor:\n" + "\n".join(f"- {s}" for s in sonuc["saticiya_sorular"][:3]))
     return satirlar
+
+
+# ---------------------------------------------------------------- link ile elle puanlama (panelde "Puanla")
+
+def _metinden_json(yazi):
+    """Model cevabindaki JSON'u ayiklar (```json ... ``` icinde de olabilir)."""
+    yazi = yazi.strip()
+    if yazi.startswith("```"):
+        yazi = yazi.strip("`")
+        yazi = yazi[yazi.find("{"):]
+    bas, son = yazi.find("{"), yazi.rfind("}")
+    if bas < 0 or son < bas:
+        raise ValueError("cevapta JSON yok")
+    return json.loads(yazi[bas:son + 1])
+
+
+def _url_durumlari(aday):
+    meta = aday.get("urlContextMetadata") or aday.get("url_context_metadata") or {}
+    liste = meta.get("urlMetadata") or meta.get("url_metadata") or []
+    return [str(m.get("urlRetrievalStatus") or m.get("url_retrieval_status") or "") for m in liste]
+
+
+def gemini_link_ile(ilan, ayar, log):
+    """Kullanici panelde 'Puanla'ya basinca: ilan linkini Gemini'nin kendi URL okuma araciyla okutur.
+    (sonuc, None) ya da (None, sebep) dondurur. Sayfa okunamazsa sebep 'okunamadi' olur."""
+    anahtar = str(ayar.get("gemini_api_key", "")).strip()
+    if not anahtar:
+        return None, "Gemini API anahtari yok (panelde Yapay zeka bolumunden gir)"
+    bilinen = {k: ilan.get(k) for k in ("baslik", "fiyat", "mil", "konum", "kaynak")}
+    istem = (f"Open and read this used-car listing page: {ilan['link']}\n"
+             f"What the search results already showed: {json.dumps(bilinen, ensure_ascii=False)}\n\n"
+             "Evaluate it as described. Reply with ONLY a JSON object with these keys: "
+             "karar (\"gonder\" or \"ele\"), puan (1-10 integer), tahmini_satis_fiyati, tahmini_tamir_maliyeti, "
+             "tahmini_net_kar (integers, dollars), motor_sanziman_riski (dusuk/orta/yuksek/bilinmiyor), "
+             "satici_tipi (sahibinden/curbstoner_suphesi/bayi), galeri_isareti_fotoda (boolean), "
+             "gerekce (Turkish, two short sentences), saticiya_sorular (English, max 3), "
+             "sayfa_okundu (true only if you actually read the seller's description on the page), "
+             "aciklama (the seller's description text as written, max 1500 characters, empty if not read).")
+    govde = {
+        "system_instruction": {"parts": [{"text": SISTEM.format(kar=ayar.get("hedef_net_kar", 1000),
+                                                                tampon=ayar.get("tamir_tamponu", 300))}]},
+        "contents": [{"role": "user", "parts": [{"text": istem}]}],
+        "tools": [{"url_context": {}}],
+    }
+    secilen = str(ayar.get("gemini_model", "")).strip()
+    for model in ([secilen] if secilen else []) + [m for m in GEMINI_MODELLERI if m != secilen]:
+        try:
+            r = _gemini_istek(model, govde, anahtar)
+        except requests.RequestException as e:
+            return None, f"Gemini'ye ulasilamadi ({e})"
+        if r.status_code == 404:
+            continue
+        if r.status_code == 429:
+            return None, "Gemini ucretsiz kotasi dolu, biraz sonra tekrar dene ya da aciklamayi yapistir"
+        if not r.ok:
+            log(f"  Gemini link hatasi {r.status_code} ({model}): {r.text[:300]}")
+            return None, f"Gemini hatasi ({r.status_code})"
+        try:
+            aday = r.json()["candidates"][0]
+            yazi = "".join(p.get("text", "") for p in aday.get("content", {}).get("parts", []))
+            durumlar = _url_durumlari(aday)
+            sonuc = _metinden_json(yazi)
+            sonuc["puan"] = int(sonuc["puan"])
+        except (KeyError, IndexError, ValueError, TypeError):
+            return None, "okunamadi"
+        basarili = any("SUCCESS" in d.upper() for d in durumlar)
+        if not sonuc.get("sayfa_okundu") or (durumlar and not basarili):
+            log(f"  Gemini sayfayi okuyamadi: {durumlar}")
+            return None, "okunamadi"
+        for k, v in (("karar", "gonder"), ("tahmini_satis_fiyati", 0), ("tahmini_tamir_maliyeti", 0),
+                     ("tahmini_net_kar", 0), ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
+                     ("galeri_isareti_fotoda", False), ("saticiya_sorular", []), ("gerekce", "")):
+            sonuc.setdefault(k, v)
+        sonuc["model"] = model
+        return sonuc, None
+    return None, "Gemini modeli bulunamadi"

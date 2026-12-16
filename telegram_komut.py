@@ -43,7 +43,7 @@ YARDIM = """Komutlar:
 /kar 1000 - hedef net kar ($)
 /sahibinden ac  veya  /sahibinden kapat
 /tara - beklemeden hemen tarar
-/puan <link> <aciklama> - OfferUp ilanini aciklamasiyla puanlat
+/puan <link> - ilani Gemini okuyup puanlasin (okuyamazsa: /puan <link> <aciklama>)
 /yeniden - butun siteleri bastan tarar, ilanlari yeni kurallara gore yeniden degerlendirir
 /craigslist dur  veya  /craigslist basla
 /offerup dur  veya  /offerup basla (OfferUp bilgisayarinda calisir)
@@ -140,7 +140,10 @@ def komutu_isle(metin, durum_fn):
             if not link.startswith("http"):
                 return "Kullanim: /puan <ilan linki> <aciklamayi buraya yapistir>"
             try:
-                puan, yorum, baslik, kaydedildi = panel.ilan_puanla(link=link, aciklama=aciklama)
+                puan, yorum, baslik, kaydedildi = panel.ilan_puanla(link=link, aciklama=aciklama,
+                                                                    link_ile=not aciklama.strip())
+            except panel.Okunamadi as e:
+                return f"❌ {e}\nSoyle yazabilirsin: /puan {link} <aciklama metni>"
             except ValueError as e:
                 return "❌ " + str(e)
             return f"🚗 {baslik}\n{yorum}" + ("\n\n(Panelde de bu ilanin altina kaydedildi.)" if kaydedildi else "")

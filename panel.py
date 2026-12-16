@@ -220,6 +220,8 @@ def ilanlari_listele(sorgu):
     durum = al("durum", "uygun")
     if durum == "uygun":
         kosul.append("gonderildi=1")
+    elif durum == "yorumlanan":
+        kosul.append("degerlendirme LIKE 'elle%'")
     elif durum == "elenen":
         kosul.append("gonderildi=0 AND COALESCE(elenme_sebebi,'') NOT IN ('ilk tur - eski ilan','tur siniri asildi')")
     kaynak = al("kaynak")
@@ -261,7 +263,11 @@ def ilanlari_listele(sorgu):
     return {"ilanlar": [dict(zip(alanlar, r)) for r in satirlar], "toplam": toplam}
 
 
-def ilan_puanla(ilan_id=None, link=None, aciklama=""):
+class Okunamadi(ValueError):
+    pass
+
+
+def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
     """Bir ilani elle puanlatir (OfferUp gibi aciklamasi okunamayan ilanlar icin).
     Yapistirilan aciklama + baslik/fiyat/mil/kucuk foto Gemini'ye gider; olmazsa ucretsiz kural puani.
     Sonucu veritabanina yazar, (puan, yorum, baslik, kaydedildi_mi) dondurur."""
@@ -281,11 +287,11 @@ def ilan_puanla(ilan_id=None, link=None, aciklama=""):
                            "WHERE link=? OR link LIKE ? ORDER BY son_gorulme DESC LIMIT 1",
                            (temiz, "%" + temiz.rsplit("/", 1)[-1])).fetchone()
         if not r:
-            if not (aciklama or "").strip() or ilan_id:
+            if (not (aciklama or "").strip() and not (link_ile and link)) or ilan_id:
                 raise ValueError("Bu ilan botun listesinde yok. Linkin arkasina ilanin basligini ve aciklamasini "
                                  "yapistirirsan yine de puanlarim (Facebook ilanlari icin de olur).")
             # listede olmayan ilan (Facebook vb.): yapistirilan metinle puanla, kaydetme
-            ilk_satir = aciklama.strip().splitlines()[0][:120]
+            ilk_satir = aciklama.strip().splitlines()[0][:120] if (aciklama or "").strip() else link
             fiyat_m = re.search(r"\$\s?([\d,]{3,7})", aciklama)
             r = (None, "elle", ilk_satir, int(fiyat_m.group(1).replace(",", "")) if fiyat_m else None,
                  "", link, None, None, "")
@@ -299,10 +305,21 @@ def ilan_puanla(ilan_id=None, link=None, aciklama=""):
         ayar = oku()
         ayar["ai_aktif"] = True
         satirlar, notlar = [], []
-        ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, lambda m: notlar.append(m.strip()))
+        if link_ile:
+            # kullanici bu ilan icin 'Puanla'ya bastı: linki Gemini kendi okuyucusuyla acar (tek istek)
+            ai, sebep = ai_degerlendir.gemini_link_ile(ilan, ayar, lambda m: notlar.append(m.strip()))
+            if not ai:
+                raise Okunamadi("Gemini ilan sayfasini okuyamadi. Aciklamayi kopyalayip asagiya yapistir."
+                                if sebep == "okunamadi" else sebep)
+            aciklama = (ai.get("aciklama") or "").strip()[:6000]
+            uyarilar = []
+            satir_on = ["🔗 Gemini ilan sayfasini okudu"]
+        else:
+            ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, lambda m: notlar.append(m.strip()))
+            satir_on = []
         if ai:
             puan, ozet, tur = ai["puan"], ai.get("gerekce"), "elle (yapay zeka)"
-            satirlar = ai_degerlendir.mesaj_ekleri(ai)
+            satirlar = satir_on + ai_degerlendir.mesaj_ekleri(ai)
             if ai.get("karar") == "ele":
                 satirlar.insert(0, "🚫 Yapay zeka: alinmaya degmez")
             if ai.get("galeri_isareti_fotoda"):
@@ -457,12 +474,12 @@ SAYFA = r"""<!DOCTYPE html>
 <body>
 <header><div class="ic"><div class="logo">🚗</div><div><h1>Araba botu</h1><p id="ust_ozet">Ayarlar yukleniyor...</p></div>
   <button id="cikis" type="button" hidden>Cikis</button></div>
-  <div class="sekmeler"><button class="sekme on" data-g="ayarlar" type="button">Ayarlar</button><button class="sekme" data-g="ilanlar" type="button">Ilanlar</button></div></header>
+  <div class="sekmeler"><button class="sekme on" data-g="ayarlar" type="button">Ayarlar</button><button class="sekme" data-g="ilanlar" type="button">Ilanlar</button><button class="sekme" data-g="yorumlanan" type="button">Puanladiklarim</button></div></header>
 
 <main id="ilanlar_gorunum" hidden>
 <section class="kart genis">
   <div class="araclar">
-    <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option></select>
+    <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option><option value="yorumlanan">Puanladiklarim</option></select>
     <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option></select>
     <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="diger">Ihale ve diger</option></select>
     <select id="f_gun"><option value="3">Son 3 gun</option><option value="7">Son 7 gun</option><option value="14" selected>Son 14 gun</option><option value="60">Son 60 gun</option></select>
@@ -773,7 +790,9 @@ $("kaydet").onclick = async () => {
 let ilanSayfa = 0, ilanYukleniyor = false;
 document.querySelectorAll(".sekme").forEach(b => b.onclick = () => {
   document.querySelectorAll(".sekme").forEach(x => x.classList.toggle("on", x === b));
-  const ilan = b.dataset.g === "ilanlar";
+  const ilan = b.dataset.g !== "ayarlar";
+  if (b.dataset.g === "yorumlanan") { $("f_durum").value = "yorumlanan"; $("f_sirala").value = "puan"; $("f_gun").value = "60"; }
+  else if (b.dataset.g === "ilanlar" && $("f_durum").value === "yorumlanan") { $("f_durum").value = "uygun"; $("f_sirala").value = "yeni"; }
   $("ilanlar_gorunum").hidden = !ilan; $("ayarlar_gorunum").hidden = ilan;
   document.querySelector(".alt-cubuk").hidden = ilan;
   if (ilan) ilanlariGetir(true);
@@ -819,29 +838,42 @@ async function ilanlariGetir(bastan) {
     $("daha").hidden = ilanSayfa * 60 >= d.toplam;
   } finally { ilanYukleniyor = false; }
 }
-function puanlaAc(el, i, pb) {
-  let k = el.querySelector(".puanla-kutu");
-  if (k) { k.remove(); return; }
-  k = document.createElement("div"); k.className = "puanla-kutu";
-  k.innerHTML = `<textarea placeholder="Istersen ilanin aciklamasini buraya yapistir (OfferUp'ta ilani ac, aciklamayi kopyala). Bos birakirsan baslik, fiyat, mil ve fotografa gore puanlar."></textarea>
+function puanlaGoster(el, i, pb, r) {
+  i.puan = r.puan; i.yorum = r.yorum;
+  el.querySelector(".rozet").outerHTML = rozet(r.puan);
+  let y = el.querySelector(".yorum");
+  if (!y) { y = document.createElement("div"); y.className = "yorum"; y.onclick = () => y.classList.toggle("acik"); pb.before(y); }
+  y.textContent = r.yorum; y.classList.add("acik");
+  pb.textContent = "Tekrar puanla"; pb.disabled = false;
+}
+async function puanlaGonder(i, ekstra) {
+  const cevap = await fetch("puanla", {method:"POST", headers:{"Content-Type":"application/json"},
+                                       body: JSON.stringify(Object.assign({id: i.id}, ekstra))});
+  if (cevap.status === 401) throw new Error("Oturum bitmis, Telegram'a /panel yaz");
+  return cevap.json();
+}
+async function puanlaAc(el, i, pb) {
+  const eski = el.querySelector(".puanla-kutu"); if (eski) eski.remove();
+  pb.disabled = true; pb.textContent = "Gemini ilani okuyor (10-40 sn)...";
+  let r;
+  try { r = await puanlaGonder(i, {link_ile: true}); }
+  catch (e) { r = {ok: false, okunamadi: true, hata: e.message || "Baglanti hatasi"}; }
+  if (r.ok) return puanlaGoster(el, i, pb, r);
+  pb.textContent = i.yorum ? "Tekrar puanla" : "Puanla"; pb.disabled = false;
+  const k = document.createElement("div"); k.className = "puanla-kutu";
+  k.innerHTML = `<p class="not" style="margin:0 0 6px">${kacis(r.hata || "Okunamadi")}</p>
+    <textarea placeholder="OfferUp'ta ilani ac, aciklamayi kopyalayip buraya yapistir. Bos birakirsan baslik, fiyat, mil ve fotografa gore puanlar."></textarea>
     <div class="satirlar"><button class="dugme" type="button" style="padding:8px 18px">Gonder</button><small></small></div>`;
   pb.after(k);
   const bt = k.querySelector("button"), not = k.querySelector("small");
   bt.onclick = async () => {
-    bt.disabled = true; not.textContent = "Degerlendiriliyor (10-30 saniye)...";
+    bt.disabled = true; not.textContent = "Degerlendiriliyor...";
     try {
-      const r = await (await fetch("puanla", {method:"POST", headers:{"Content-Type":"application/json"},
-                                              body: JSON.stringify({id: i.id, aciklama: k.querySelector("textarea").value})})).json();
-      if (!r.ok) { not.textContent = r.hata; bt.disabled = false; return; }
-      i.puan = r.puan; i.yorum = r.yorum;
-      el.querySelector(".rozet").outerHTML = rozet(r.puan);
-      let y = el.querySelector(".yorum");
-      if (!y) { y = document.createElement("div"); y.className = "yorum"; y.onclick = () => y.classList.toggle("acik"); pb.before(y); }
-      y.textContent = r.yorum; y.classList.add("acik");
-      k.remove(); pb.textContent = "Tekrar puanla";
+      const s = await puanlaGonder(i, {aciklama: k.querySelector("textarea").value});
+      if (!s.ok) { not.textContent = s.hata; bt.disabled = false; return; }
+      k.remove(); puanlaGoster(el, i, pb, s);
     } catch (e) { not.textContent = "Baglanti hatasi, tekrar dene."; bt.disabled = false; }
   };
-  k.querySelector("textarea").focus();
 }
 ["f_durum","f_sirala","f_kaynak","f_gun"].forEach(id => $(id).onchange = () => ilanlariGetir(true));
 let araZaman; $("f_q").oninput = () => { clearTimeout(araZaman); araZaman = setTimeout(() => ilanlariGetir(true), 300); };
@@ -965,7 +997,10 @@ class Isleyici(BaseHTTPRequestHandler):
             try:
                 uzunluk = int(self.headers.get("Content-Length", 0))
                 gelen = json.loads(self.rfile.read(min(uzunluk, 100_000)) or b"{}")
-                puan, yorum, _, _ = ilan_puanla(ilan_id=str(gelen.get("id", "")), aciklama=str(gelen.get("aciklama", "")))
+                puan, yorum, _, _ = ilan_puanla(ilan_id=str(gelen.get("id", "")), aciklama=str(gelen.get("aciklama", "")),
+                                                link_ile=bool(gelen.get("link_ile")))
+            except Okunamadi as e:
+                return self._gonder(200, json.dumps({"ok": False, "okunamadi": True, "hata": str(e)}, ensure_ascii=False))
             except (ValueError, json.JSONDecodeError) as e:
                 return self._gonder(200, json.dumps({"ok": False, "hata": str(e)}, ensure_ascii=False))
             return self._gonder(200, json.dumps({"ok": True, "puan": puan, "yorum": yorum}, ensure_ascii=False))
