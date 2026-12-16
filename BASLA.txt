@@ -1,0 +1,29 @@
+ARABA FLIP BOTU - ILK SURUM (Craigslist + filtre + Telegram)
+
+Komut yazmana gerek yok, asagidaki dosyalara sirayla CIFT TIKLA.
+Her biri pencereyi acik tutar, hata olursa ne yazdigini gorursun.
+
+0) config.json icine BotFather tokenini yapistir (bunu zaten yaptin).
+
+1) Telegram'da kendi botunu ac, START'a bas, "merhaba" yaz.
+   Sonra:  1_telegram_bagla.bat
+   Kutuphaneleri kurar, chat id'ni bulur, telefonuna "Baglanti tamam" mesaji gelir.
+
+2) 2_botu_dene.bat
+   Sitedeki uygun ilanlarin hepsini bir kere filtreden gecirip gonderir. Birkac mesaj gelebilir.
+
+3) 3_botu_calistir.bat
+   Surekli calisir, 5 dakikada bir sadece YENI ve filtreyi gecen ilanlari yollar.
+   Pencereyi kapatirsan bot durur.
+
+AYARLAR (config.json, Not Defteri ile ac)
+- craigslist_bolgeleri: maine, nh, boston, worcester. Istersen "vermont", "westernmass" ekle.
+- min_fiyat / max_fiyat / min_yil / max_mil
+- aranan_modeller: bos ise hepsi. Ornek: ["civic", "corolla", "camry", "subaru", "accord"]
+- elenecek_kelimeler: pas, salvage, motor ve sanziman sorunlari
+- artı_kelimeler ve curbstoner_kelimeler: mesajda isaret olarak gosterilir
+
+HENUZ OLMAYANLAR
+- OfferUp: ilk denemeden sonra eklenecek.
+- Yapay zeka degerlendirmesi (piyasa fiyati, kar hesabi): Claude API anahtari gerekir,
+  Pro uyeligi API'yi kapsamiyor.

@@ -1,0 +1,8 @@
+config.json
+config.json.tmp
+*.db
+bot_log.txt
+debug*.html
+kesif_*
+__pycache__/
+.venv/
