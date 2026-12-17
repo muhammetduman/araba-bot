@@ -119,5 +119,9 @@
   "gemini_model": "gemini-3.6-flash",
   "facebook_aktif": true,
   "apify_token": "",
-  "apify_actor": "U5DUNxhH3qKt5PnCf"
+  "apify_actor": "U5DUNxhH3qKt5PnCf",
+  "facebook_arama_dakika": 120,
+  "facebook_ilan_sayisi": 30,
+  "facebook_konum": "103121573060967",
+  "facebook_detay": false
 }

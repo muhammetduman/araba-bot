@@ -8,9 +8,15 @@ config.json:
   facebook_aktif   true/false
   apify_token      Apify > Settings > API & Integrations > Personal API token (panelden girilir)
   apify_actor      actor id (varsayilan U5DUNxhH3qKt5PnCf). Bot her turda bu actor'in
-                   son BASARILI calismasinin veri setini okur. Actor'i Apify'da Schedule ile
-                   duzenli calistirirsan ilanlar taze kalir.
+                   son BASARILI calismasinin veri setini okur.
+  facebook_arama_dakika  kac dakikada bir bot actor'i panel kriterleriyle kendisi baslatsin
+                   (0 = baslatma, sadece Apify'daki son calismayi oku)
+  facebook_ilan_sayisi   her aramada en fazla kac ilan (Apify ilan basina ucret aliyor)
+  facebook_konum   Facebook'un sehir id'si ya da adi (arama merkezi)
+  facebook_detay   ilan aciklamasini da cek (ilan basina ek ucret)
 """
+from datetime import datetime, timezone
+from urllib.parse import urlencode
 import json
 import re
 from pathlib import Path
@@ -25,6 +31,7 @@ SEHIR_ONBELLEK = KLASOR / "sehir_konum.json"
 APIFY = "https://api.apify.com/v2"
 VARSAYILAN_ACTOR = "U5DUNxhH3qKt5PnCf"
 PORTLAND = (43.6591, -70.2568)
+VARSAYILAN_KONUM = "103121573060967"   # Muhammet'in Apify'daki kendi aramasindaki konum
 
 # satici adinda bu kelimeler varsa galeri/bayi say
 BAYI_ADI = re.compile(r"motors?\b|\bauto(motive|s|plex)?\b|\bcars\b|\bsales\b|\bdealer|\bllc\b|\binc\b|wholesale", re.I)
@@ -33,12 +40,67 @@ MIL_DESENI = re.compile(r"([\d.,]+)\s*(k)?\s*miles?", re.I)
 _onbellek = {"run": None, "ogeler": []}
 
 
+def arama_linki(ayar):
+    """Paneldeki kriterlerden Facebook Marketplace arama linki (actor'a verilir)."""
+    p = {
+        "minPrice": ayar.get("min_fiyat", 1000),
+        "maxPrice": ayar.get("max_fiyat", 3500),
+        "minYear": ayar.get("min_yil", 2003),
+        "maxMileage": ayar.get("max_mil", 200000),
+        "sortBy": "creation_time_descend",   # once en yeni ilanlar
+        "topLevelVehicleType": "car_truck",
+        "exact": "false",
+    }
+    yaricap = int(ayar.get("merkez_yaricap_mil") or 200)
+    p["radius"] = round(yaricap * 1.609)   # Facebook yaricapi km istiyor
+    konum = str(ayar.get("facebook_konum") or VARSAYILAN_KONUM).strip()
+    return f"https://www.facebook.com/marketplace/{konum}/vehicles?{urlencode(p)}"
+
+
+def actor_girdisi(ayar):
+    return {
+        "startUrls": [{"url": arama_linki(ayar)}],
+        "resultsLimit": max(1, int(ayar.get("facebook_ilan_sayisi") or 30)),
+        "includeListingDetails": bool(ayar.get("facebook_detay", False)),
+    }
+
+
+def _gerekirse_baslat(ayar, actor, basliklar, log):
+    """Son arama facebook_arama_dakika'dan eskiyse actor'i panel kriterleriyle baslatir.
+    Sonucu beklemez: calisma bitince sonraki turlarda okunur."""
+    aralik = int(ayar.get("facebook_arama_dakika", 120) or 0)
+    if aralik <= 0:
+        return
+    r = requests.get(f"{APIFY}/acts/{actor}/runs/last", headers=basliklar, timeout=30)
+    if r.status_code == 200:
+        son = r.json()["data"]
+        if son.get("status") in ("READY", "RUNNING"):
+            return   # zaten calisiyor
+        try:
+            baslama = datetime.fromisoformat(str(son.get("startedAt")).replace("Z", "+00:00"))
+            gecen = (datetime.now(timezone.utc) - baslama).total_seconds()
+        except ValueError:
+            gecen = aralik * 60
+        if gecen < aralik * 60:
+            return
+    elif r.status_code != 404:
+        r.raise_for_status()
+    girdi = actor_girdisi(ayar)
+    b = requests.post(f"{APIFY}/acts/{actor}/runs", json=girdi, headers=basliklar, timeout=30)
+    b.raise_for_status()
+    log(f"facebook: Apify aramasi baslatildi ({girdi['resultsLimit']} ilan): {girdi['startUrls'][0]['url']}")
+
+
 def _apify_ogeleri(ayar, log):
     token = str(ayar.get("apify_token") or "").strip()
     if not token:
         return []
     actor = str(ayar.get("apify_actor") or VARSAYILAN_ACTOR).strip().replace("/", "~")
     basliklar = {"Authorization": f"Bearer {token}"}
+    try:
+        _gerekirse_baslat(ayar, actor, basliklar, log)
+    except requests.RequestException as e:
+        log(f"facebook: Apify aramasi baslatilamadi ({e})")
     r = requests.get(f"{APIFY}/acts/{actor}/runs/last", params={"status": "SUCCEEDED"},
                      headers=basliklar, timeout=30)
     if r.status_code == 401:
@@ -116,8 +178,12 @@ def ilana_cevir(o):
     yer = (o.get("location") or {}).get("reverse_geocode") or {}
     satici = o.get("marketplace_listing_seller") or {}
     foto = (o.get("primary_listing_photo") or {}).get("photo_image_url")
+    aciklama = o.get("description") or o.get("redacted_description") or ""
+    if isinstance(aciklama, dict):
+        aciklama = aciklama.get("text") or ""
     ilan = {
         "id": "fb-" + str(o["id"]),
+        "aciklama": str(aciklama).strip(),
         "kaynak": "Facebook",
         "baslik": re.sub(r"\s*·\s*", " ", o.get("marketplace_listing_title") or o.get("custom_title") or "").strip(),
         "fiyat": fiyat,
