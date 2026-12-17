@@ -115,6 +115,15 @@ def gelen_ayari_uygula(gelen):
     g_anahtar = str(gelen.get("gemini_api_key", "")).strip()
     if g_anahtar:
         ayar["gemini_api_key"] = g_anahtar
+    g_adres = str(gelen.get("eposta_adres", "")).strip()
+    if g_adres:
+        ayar["eposta_adres"] = g_adres
+    g_sifre = str(gelen.get("eposta_uygulama_sifresi", "")).replace(" ", "").strip()
+    if g_sifre:
+        if len(g_sifre) != 16:
+            hatalar.append("Gmail uygulama sifresi 16 harf olmali")
+        else:
+            ayar["eposta_uygulama_sifresi"] = g_sifre
     a_token = str(gelen.get("apify_token", "")).strip()
     if a_token:
         ayar["apify_token"] = a_token
@@ -155,6 +164,7 @@ def disari_ver(ayar):
     d["api_key_var"] = bool(str(ayar.get("anthropic_api_key", "")).strip())
     d["gemini_key_var"] = bool(str(ayar.get("gemini_api_key", "")).strip())
     d["eposta_ayarli"] = bool(str(ayar.get("eposta_uygulama_sifresi", "")).strip())
+    d["eposta_adres_kayitli"] = str(ayar.get("eposta_adres", "")).strip()
     d["ebay_ayarli"] = bool(str(ayar.get("ebay_app_id", "")).strip())
     d["apify_ayarli"] = bool(str(ayar.get("apify_token", "")).strip())
     import konum
@@ -603,6 +613,11 @@ SAYFA = r"""<!DOCTYPE html>
   <label class="satir"><span class="metin"><b>Facebook ilan aciklamasini da cek</b><small>Puanlama daha iyi olur, Apify ilan basina iki kat ucret alir</small></span><span class="anahtar"><input type="checkbox" id="facebook_detay"><i></i></span></label>
   <p class="not">Token: Apify &gt; Settings &gt; API &amp; Integrations. Ucretsiz Apify (ayda 5 dolar) icin varsayilan: gunde 1 arama (1440 dk), 25 ilan, aciklama kapali. Bot, Facebook aramasini yukaridaki fiyat, yil, mil ve yaricap ayarlarinla Apify'da kendisi baslatir (0 dakika yazarsan baslatmaz). Konum: Facebook Marketplace'te konumu Portland ME yap, adres cubugundaki marketplace/ sonrasindaki numarayi yapistir.</p>
   <label class="satir"><span class="metin"><b>E-posta uyarilari</b><small id="eposta_not">Facebook, cars.com, AutoTempest</small></span><span class="anahtar"><input type="checkbox" id="eposta_aktif"><i></i></span></label>
+  <div class="izgara blok">
+    <div><label class="baslik" for="eposta_adres">Gmail adresi</label><input type="email" id="eposta_adres" autocomplete="off"></div>
+    <div><label class="baslik" for="eposta_uygulama_sifresi">Gmail uygulama sifresi</label><input type="password" id="eposta_uygulama_sifresi" autocomplete="off"></div>
+  </div>
+  <p class="not">Uygulama sifresi: myaccount.google.com/apppasswords (once 2 adimli dogrulama acik olmali). Bot Gmail'i sadece okur, okundu isareti bile koymaz.</p>
   <label class="satir"><span class="metin"><b>eBay Motors</b><small id="ebay_not">Yakindan teslim</small></span><span class="anahtar"><input type="checkbox" id="ebay_aktif"><i></i></span></label>
 </section>
 
@@ -790,6 +805,8 @@ function topla() {
   g.anthropic_api_key = $("anthropic_api_key").value;
   g.gemini_api_key = $("gemini_api_key").value;
   g.apify_token = $("apify_token").value;
+  g.eposta_adres = $("eposta_adres").value;
+  g.eposta_uygulama_sifresi = $("eposta_uygulama_sifresi").value;
   g.ai_saglayici = saglayici;
   return g;
 }
@@ -818,7 +835,9 @@ async function yukle() {
   yer.className = "yer" + (a.merkez_ad ? "" : " bos");
   bolgeCiz();
   $("bolge_kutu").hidden = !!merkez; $("tek_arama_not").hidden = !merkez;
-  $("anthropic_api_key").value = ""; $("gemini_api_key").value = ""; $("apify_token").value = "";
+  $("anthropic_api_key").value = ""; $("gemini_api_key").value = ""; $("apify_token").value = ""; $("eposta_uygulama_sifresi").value = "";
+  $("eposta_adres").value = a.eposta_adres_kayitli || "";
+  $("eposta_uygulama_sifresi").placeholder = a.eposta_ayarli ? "Kayitli (degistirmek icin yenisini yapistir)" : "16 harf";
   $("apify_token").placeholder = a.apify_ayarli ? "Kayitli (degistirmek icin yenisini yapistir)" : "apify_api_...";
   if (!a.apify_ayarli) $("facebook_not").textContent = "Apify token girilmemis (ya da facebook_json klasorune JSON koy)";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
