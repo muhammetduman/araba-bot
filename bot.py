@@ -577,6 +577,8 @@ def yorum_satirlari(ilan, artilar, uyarilar):
                         + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if ilan.get("fark_buyuk") else ""))
     if ilan.get("piyasa"):
         satirlar.extend(ilan["piyasa"]["satirlar"])
+    if ilan.get("kar_notu"):
+        satirlar.append(ilan["kar_notu"])
     if ilan.get("ai"):
         satirlar.extend(ai_degerlendir.mesaj_ekleri(ilan["ai"]))
         if ilan.get("kural") and not ilan.get("aciklama_erisilemez"):
@@ -652,6 +654,37 @@ def durum_raporu(ayar, db):
     TUR_SAYACI.update(tur=0, yeni=0, gonderilen=0, hata=0, son_rapor=simdi)
 
 
+def kar_kuralini_uygula(ayar, db):
+    """Kar dusukse puan da dusuk olsun: daha once kari hesaplanmis ilanlara Gemini'ye sormadan uygular.
+    Hedef kar degisince tekrar calisir."""
+    hedef = int(ayar.get("hedef_net_kar", 1000) or 0)
+    if meta_oku(db, "kar_kurali_hedef") == str(hedef):
+        return
+    min_puan = int(ayar.get("ai_min_puan", 6))
+    degisen = 0
+    for id_, puan, kar, yorum, gonderildi in db.execute(
+            "SELECT id, puan, kar, yorum, gonderildi FROM ilanlar WHERE kar IS NOT NULL AND puan IS NOT NULL "
+            "AND (degerlendirme LIKE '%yapay zeka%')").fetchall():
+        sinir = piyasa.kar_siniri(kar, hedef)
+        if sinir is None or puan <= sinir:
+            continue
+        notu = f"💸 Kar {'-' if kar < 0 else ''}${abs(kar):,}, hedef ${hedef:,} altinda: puan {puan} -> {sinir}"
+        yorum = "\n".join(x for x in (yorum or "").splitlines() if not x.startswith("💸"))
+        satirlar = [re.sub(r"Ortak puan \d+/10", f"Ortak puan {sinir}/10", x) for x in yorum.splitlines()]
+        yer = next((i + 1 for i, x in enumerate(satirlar) if x.startswith("🧮")), 0)
+        satirlar.insert(yer, notu)
+        if gonderildi and sinir < min_puan:
+            db.execute("UPDATE ilanlar SET puan=?, yorum=?, gonderildi=0, elenme_sebebi=? WHERE id=?",
+                       (sinir, "\n".join(satirlar), f"kar dusuk ({sinir}/10): " + notu.lstrip("💸 "), id_))
+        else:
+            db.execute("UPDATE ilanlar SET puan=?, yorum=? WHERE id=?", (sinir, "\n".join(satirlar), id_))
+        degisen += 1
+    meta_yaz(db, "kar_kurali_hedef", str(hedef))
+    db.commit()
+    if degisen:
+        log(f"kar kurali: {degisen} ilanin puani kar dusuk oldugu icin indirildi")
+
+
 def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
     """Yapay zeka puani olmayan (kota dolmustu, ya da yapay zeka kapaliyken bulunan) ilanlari
     her turda birkac tane Gemini'ye sorar; ortak puani ve yorumu panelde gunceller. Telegram'a yazmaz."""
@@ -660,7 +693,7 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
     satirlar = db.execute(
         "SELECT id, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, elenme_sebebi FROM ilanlar "
         "WHERE (gonderildi=1 OR elenme_sebebi LIKE 'puan dusuk%' OR elenme_sebebi LIKE 'ortak puan dusuk%' "
-        "OR elenme_sebebi LIKE 'yapay zeka eledi%') "
+        "OR elenme_sebebi LIKE 'yapay zeka eledi%' OR elenme_sebebi LIKE 'kar dusuk%') "
         "AND (COALESCE(degerlendirme,'') NOT LIKE '%yapay zeka%' OR (piyasa IS NULL AND kar IS NULL)) "
         "AND COALESCE(degerlendirme,'') NOT LIKE 'elle%' "
         "AND son_gorulme >= ? ORDER BY gonderildi DESC, son_gorulme DESC LIMIT ?",
@@ -678,9 +711,15 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
             return   # kota dolu ya da hata: sonraki turda devam
         ilan["ai"] = ai
         ilan["ortak"], ilan["fark_buyuk"] = kural_puan.birlestir(ai["puan"], kp, ilan["aciklama_erisilemez"])
-        uygun = not (ai["karar"] != "gonder" and ai["puan"] <= 3) and ilan["ortak"] >= int(ayar.get("ai_min_puan", 6))
-        sebep = None if uygun else f"ortak puan dusuk ({ilan['ortak']}/10, yapay zeka {ai['puan']}, bot {kp}): {ai['gerekce']}"
         pz = piyasa.hesapla(ilan, ai, db, ayar)
+        piyasa.karla_sinirla(ilan, ayar)
+        uygun = not (ai["karar"] != "gonder" and ai["puan"] <= 3) and ilan["ortak"] >= int(ayar.get("ai_min_puan", 6))
+        if uygun:
+            sebep = None
+        elif ilan.get("kar_notu"):
+            sebep = f"kar dusuk ({ilan['ortak']}/10): " + ilan["kar_notu"].lstrip("💸 ")
+        else:
+            sebep = f"ortak puan dusuk ({ilan['ortak']}/10, yapay zeka {ai['puan']}, bot {kp}): {ai['gerekce']}"
         ilan["yorum"] = "\n".join(yorum_satirlari(ilan, [], uyarilar))
         db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme='yapay zeka + bot', gonderildi=?, "
                    "elenme_sebebi=?, piyasa=?, kar=? WHERE id=?",
@@ -787,13 +826,17 @@ def bir_tur(ayar, db, ilk_tur):
                 ilan["kural"] = (puan, arti, eksi)
                 ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
                 aciklama_var = bool((ilan.get("aciklama") or "").strip())
+                piyasa.hesapla(ilan, ai, db, ayar)   # piyasa fiyati + kar (Gemini + botun benzer ilanlari)
                 if ai:
                     ilan["ai"] = ai
                     ortak, fark = kural_puan.birlestir(ai["puan"], puan, ilan.get("aciklama_erisilemez"))
                     ilan["ortak"], ilan["fark_buyuk"] = ortak, fark
+                    ortak = piyasa.karla_sinirla(ilan, ayar)   # kar yoksa puan da yok
                     min_puan = int(ayar.get("ai_min_puan", 6))
                     if ai["karar"] != "gonder" and ai["puan"] <= 3:
                         gonder, sebep = False, f"yapay zeka eledi ({ai['puan']}/10): {ai['gerekce']}"
+                    elif ilan.get("kar_notu") and ortak < min_puan:
+                        gonder, sebep = False, f"kar dusuk ({ortak}/10): " + ilan["kar_notu"].lstrip("💸 ")
                     elif ortak < min_puan:
                         gonder, sebep = False, (f"ortak puan dusuk ({ortak}/10, yapay zeka {ai['puan']}, "
                                                 f"bot {puan}): {ai['gerekce']}")
@@ -801,7 +844,6 @@ def bir_tur(ayar, db, ilk_tur):
                         uyarilar.append("fotografta galeri/bayi isareti olabilir")
                 elif aciklama_var and puan < int(ayar.get("kural_min_puan", 5)):
                     gonder, sebep = False, f"puan dusuk ({puan}/10): " + ", ".join(eksi)
-                piyasa.hesapla(ilan, ai, db, ayar)   # piyasa fiyati + kar (Gemini + botun benzer ilanlari)
             ilan["yorum"] = "\n".join(yorum_satirlari(ilan, artilar, uyarilar))
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder and yeniden:
@@ -906,6 +948,7 @@ def main():
             TUR_SAYACI["hata"] += 1
         durum_raporu(ayar, db)
         try:
+            kar_kuralini_uygula(ayar, db)
             ai_eksiklerini_tamamla(ayar, db)
         except Exception as e:
             log(f"yapay zeka tamamlama hatasi: {e}")

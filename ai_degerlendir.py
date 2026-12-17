@@ -51,6 +51,9 @@ the same score):
   -1 high miles for the year; -2 visible body damage or heavy surface rust.
 - Caps: no description -> at most 4; dealer or curbstoner -> at most 3; engine/transmission
   problem, frame rust, salvage/rebuilt title -> at most 2.
+- PROFIT FIRST (the buyer's rule: a nice car with no profit is worthless to him). After you estimate
+  tahmini_net_kar: negative -> puan at most 2 and karar "ele"; under half of the profit target ->
+  at most 4; under the profit target -> at most 5. A good car does not get a good score at a bad price.
 - Clamp to 1-10. karar is "gonder" only when puan is 6 or more and no cap applied.
 
 Market price (the buyer wants this for EVERY listing, also the ones you pass):

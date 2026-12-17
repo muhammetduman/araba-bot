@@ -92,3 +92,36 @@ def hesapla(ilan, ai=None, db=None, ayar=None):
                         + ("" if ai else " (sadece bot tahmini)"))
     ilan["piyasa"] = {"piyasa": ai_orta or bot_medyan, "kar": kar, "satirlar": satirlar}
     return ilan["piyasa"]
+
+
+def kar_siniri(kar, hedef):
+    """Kar dusukse puan en fazla kac olabilir (alicinin kurali: araba iyi ama kar yoksa puan da yok)."""
+    if kar is None:
+        return None
+    if kar < 0:
+        return 2
+    if kar < hedef * 0.5:
+        return 4
+    if kar < hedef:
+        return 5
+    return None
+
+
+def karla_sinirla(ilan, ayar):
+    """Yapay zekanin piyasa tahminine gore kar hedefin altindaysa ortak puani dusurur.
+    ilan['ortak'] ve (gerekirse) ilan['ai']['karar'] guncellenir; not satiri ilan['kar_notu']'na yazilir."""
+    ai = ilan.get("ai")
+    pz = ilan.get("piyasa") or {}
+    if not ai or ilan.get("ortak") is None or pz.get("kar") is None:
+        return ilan.get("ortak")
+    hedef = int(ayar.get("hedef_net_kar", 1000) or 0)
+    sinir = kar_siniri(pz["kar"], hedef)
+    if sinir is not None and ilan["ortak"] > sinir:
+        eski = ilan["ortak"]
+        ilan["ortak"] = sinir
+        kar = pz["kar"]
+        ilan["kar_notu"] = (f"💸 Kar {'-' if kar < 0 else ''}${abs(kar):,}, hedef ${hedef:,} altinda: "
+                            f"puan {eski} -> {sinir}")
+        if kar < 0:
+            ai["karar"] = "ele"
+    return ilan["ortak"]

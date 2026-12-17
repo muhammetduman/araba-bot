@@ -365,7 +365,12 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             satirlar = [f"⭐ Ortak puan {puan}/10  (yapay zeka {ai['puan']}" + ("" if erisilemez else f", bot {kp}") + ")"
                         + ("  ⚖️ puanlar cok farkli, ilana kendin bak" if fark else "")]
             pz = piyasa.hesapla(ilan, ai, db, ayar)
-            satirlar += satir_on + pz["satirlar"] + ai_degerlendir.mesaj_ekleri(ai)
+            ilan["ai"], ilan["ortak"] = ai, puan
+            puan = piyasa.karla_sinirla(ilan, ayar)   # kar hedefin altindaysa puan da dusuk
+            if ilan.get("kar_notu"):
+                satirlar[0] = f"⭐ Ortak puan {puan}/10" + satirlar[0].split("/10", 1)[1]
+            satirlar += satir_on + pz["satirlar"] + ([ilan["kar_notu"]] if ilan.get("kar_notu") else []) \
+                + ai_degerlendir.mesaj_ekleri(ai)
             if not erisilemez:
                 if arti:
                     satirlar.append("📊 Bot 👍 " + ", ".join(arti))
