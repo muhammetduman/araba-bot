@@ -11,7 +11,8 @@ config.json:
                    son BASARILI calismasinin veri setini okur.
   facebook_arama_dakika  kac dakikada bir bot actor'i panel kriterleriyle kendisi baslatsin
                    (0 = baslatma, sadece Apify'daki son calismayi oku)
-  facebook_ilan_sayisi   her aramada en fazla kac ilan (Apify ilan basina ucret aliyor)
+  facebook_ilan_sayisi   her aramada en fazla kac ilan (Apify ilan basina ~0,6 cent aliyor;
+                   ucretsiz surum ayda 5 dolar: gunde 1 arama x 25 ilan ~ ayda 4,7 dolar)
   facebook_konum   Facebook'un sehir id'si ya da adi (arama merkezi)
   facebook_detay   ilan aciklamasini da cek (ilan basina ek ucret)
 """
@@ -60,7 +61,7 @@ def arama_linki(ayar):
 def actor_girdisi(ayar):
     return {
         "startUrls": [{"url": arama_linki(ayar)}],
-        "resultsLimit": max(1, int(ayar.get("facebook_ilan_sayisi") or 30)),
+        "resultsLimit": max(1, int(ayar.get("facebook_ilan_sayisi") or 25)),
         "includeListingDetails": bool(ayar.get("facebook_detay", False)),
     }
 
@@ -68,7 +69,7 @@ def actor_girdisi(ayar):
 def _gerekirse_baslat(ayar, actor, basliklar, log):
     """Son arama facebook_arama_dakika'dan eskiyse actor'i panel kriterleriyle baslatir.
     Sonucu beklemez: calisma bitince sonraki turlarda okunur."""
-    aralik = int(ayar.get("facebook_arama_dakika", 120) or 0)
+    aralik = int(ayar.get("facebook_arama_dakika", 1440) or 0)
     if aralik <= 0:
         return
     r = requests.get(f"{APIFY}/acts/{actor}/runs/last", headers=basliklar, timeout=30)

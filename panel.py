@@ -57,7 +57,7 @@ VARSAYILAN = {
     "unclehenrys_aktif": False, "ihale_aktif": False, "kredibirligi_aktif": False,
     "eposta_aktif": False, "ebay_aktif": False, "dealer_fiyat_ele": True,
     "facebook_aktif": True, "apify_actor": "U5DUNxhH3qKt5PnCf",
-    "facebook_arama_dakika": 120, "facebook_ilan_sayisi": 30, "facebook_konum": "103121573060967", "facebook_detay": False,
+    "facebook_arama_dakika": 1440, "facebook_ilan_sayisi": 25, "facebook_konum": "103121573060967", "facebook_detay": False,
     "merkez_zip": "", "merkez_yaricap_mil": 200, "otomatik_bolge": True,
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
@@ -119,7 +119,7 @@ def gelen_ayari_uygula(gelen):
     if a_token:
         ayar["apify_token"] = a_token
     ayar["facebook_konum"] = re.sub(r".*marketplace/", "", str(ayar.get("facebook_konum", ""))).split("/")[0].split("?")[0].strip()
-    if ayar.get("facebook_ilan_sayisi", 30) < 1 or ayar.get("facebook_arama_dakika", 120) < 0:
+    if ayar.get("facebook_ilan_sayisi", 30) < 1 or ayar.get("facebook_arama_dakika", 1440) < 0:
         hatalar.append("Facebook ilan sayisi en az 1, arama dakikasi 0 ya da daha fazla olmali")
     if ayar.get("ai_saglayici") not in ("gemini", "claude"):
         hatalar.append("Yapay zeka saglayicisi gemini ya da claude olmali")
@@ -601,7 +601,7 @@ SAYFA = r"""<!DOCTYPE html>
     <div><label class="baslik" for="facebook_konum">Facebook konum (sehir numarasi)</label><input type="text" id="facebook_konum" autocomplete="off"></div>
   </div>
   <label class="satir"><span class="metin"><b>Facebook ilan aciklamasini da cek</b><small>Puanlama daha iyi olur, Apify ilan basina iki kat ucret alir</small></span><span class="anahtar"><input type="checkbox" id="facebook_detay"><i></i></span></label>
-  <p class="not">Token: Apify &gt; Settings &gt; API &amp; Integrations. Bot, Facebook aramasini yukaridaki fiyat, yil, mil ve yaricap ayarlarinla Apify'da kendisi baslatir (0 dakika yazarsan baslatmaz). Konum: Facebook Marketplace'te konumu Portland ME yap, adres cubugundaki marketplace/ sonrasindaki numarayi yapistir.</p>
+  <p class="not">Token: Apify &gt; Settings &gt; API &amp; Integrations. Ucretsiz Apify (ayda 5 dolar) icin varsayilan: gunde 1 arama (1440 dk), 25 ilan, aciklama kapali. Bot, Facebook aramasini yukaridaki fiyat, yil, mil ve yaricap ayarlarinla Apify'da kendisi baslatir (0 dakika yazarsan baslatmaz). Konum: Facebook Marketplace'te konumu Portland ME yap, adres cubugundaki marketplace/ sonrasindaki numarayi yapistir.</p>
   <label class="satir"><span class="metin"><b>E-posta uyarilari</b><small id="eposta_not">Facebook, cars.com, AutoTempest</small></span><span class="anahtar"><input type="checkbox" id="eposta_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>eBay Motors</b><small id="ebay_not">Yakindan teslim</small></span><span class="anahtar"><input type="checkbox" id="ebay_aktif"><i></i></span></label>
 </section>
