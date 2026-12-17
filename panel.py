@@ -50,6 +50,7 @@ ALANLAR = {
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
     "ai_aktif": bool, "ai_min_puan": int, "kural_min_puan": int, "hedef_net_kar": int, "tamir_tamponu": int,
     "foto_kontrol_sayisi": int, "claude_model": str, "ai_saglayici": str, "gemini_model": str, "ai_ek_kurallar": str,
+    "sorunlar": "sorun", "sorun_pazarlik_yuzde": int,
 }
 
 VARSAYILAN = {
@@ -62,7 +63,7 @@ VARSAYILAN = {
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
     "foto_kontrol_sayisi": 4, "claude_model": "claude-opus-5-5", "durum_raporu_saat": 6,
-    "ai_saglayici": "gemini", "gemini_model": "gemini-3.6-flash",
+    "ai_saglayici": "gemini", "gemini_model": "gemini-3.6-flash", "sorun_pazarlik_yuzde": 15,
 }
 
 _kilit = threading.Lock()
@@ -73,6 +74,9 @@ def oku():
         ayar = json.load(f)
     for k, v in VARSAYILAN.items():
         ayar.setdefault(k, v)
+    if not ayar.get("sorunlar"):
+        import sorunlar
+        ayar["sorunlar"] = sorunlar.liste(ayar)
     return ayar
 
 
@@ -91,7 +95,10 @@ def gelen_ayari_uygula(gelen):
             continue
         v = gelen[k]
         try:
-            if tip is int:
+            if tip == "sorun":
+                import sorunlar
+                v = sorunlar.temizle(v)
+            elif tip is int:
                 v = int(str(v).replace(",", "").strip())
             elif tip is bool:
                 v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "evet", "on")
@@ -151,6 +158,8 @@ def gelen_ayari_uygula(gelen):
         hatalar.append("En dusuk fiyat en yuksekten buyuk olamaz")
     if ayar["kontrol_araligi_dakika"] < 2:
         hatalar.append("Kontrol araligi en az 2 dakika olmali (siteleri yormayalim)")
+    if not 0 <= ayar.get("sorun_pazarlik_yuzde", 15) <= 50:
+        hatalar.append("Pazarlik payi 0 ile 50 arasinda olmali")
     for k in ("kural_min_puan", "ai_min_puan"):
         if not 1 <= ayar.get(k, 5) <= 10:
             hatalar.append("Puan 1 ile 10 arasinda olmali")
@@ -274,7 +283,7 @@ def ilanlari_listele(sorgu):
         sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
         alanlar = [c for c in ("id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
                                "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum",
-                               "piyasa", "kar")
+                               "piyasa", "kar", "teklif")
                    if c in sutunlar]
         sirala = SIRALAMA.get(al("sirala", "yeni"), SIRALAMA["yeni"])
         if "puan" not in sutunlar or ("kar" not in sutunlar and al("sirala") == "kar"):
@@ -358,7 +367,7 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             satir_on = []
         if ai:
             ilan["aciklama"] = aciklama
-            kp, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+            kp, arti, eksi = kural_puan.puanla(ilan, uyarilar, ayar)
             erisilemez = not aciklama
             puan, fark = kural_puan.birlestir(ai["puan"], kp, erisilemez)
             ozet, tur = ai.get("gerekce"), "elle (yapay zeka + bot)"
@@ -381,7 +390,7 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
             if ai.get("galeri_isareti_fotoda"):
                 satirlar.append("⚠️ fotografta galeri/bayi isareti olabilir")
         else:
-            p, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+            p, arti, eksi = kural_puan.puanla(ilan, uyarilar, ayar)
             puan, tur = p, "elle (kural)"
             ozet = "; ".join(x for x in (arti and "+ " + ", ".join(arti[:4]), eksi and "- " + ", ".join(eksi[:4])) if x)
             pz = piyasa.hesapla(ilan, None, db, ayar)
@@ -397,8 +406,8 @@ def ilan_puanla(ilan_id=None, link=None, aciklama="", link_ile=False):
         if id_ is None:
             return puan, yorum, baslik, False
         db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme=?, aciklama=CASE WHEN ?<>'' THEN ? ELSE aciklama END, "
-                   "piyasa=?, kar=? WHERE id=?",
-                   (puan, ozet, yorum, tur, aciklama, aciklama, pz["piyasa"] or 0, pz["kar"], id_))
+                   "piyasa=?, kar=?, teklif=? WHERE id=?",
+                   (puan, ozet, yorum, tur, aciklama, aciklama, pz["piyasa"] or 0, pz["kar"], pz.get("teklif"), id_))
         db.commit()
         return puan, yorum, baslik, True
     finally:
@@ -526,6 +535,10 @@ SAYFA = r"""<!DOCTYPE html>
   .rozet { display:inline-block; min-width:42px; text-align:center; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:700; margin-right:6px; }
   .rozet.y { background:#dcfce7; color:#166534; } .rozet.o { background:#fef3c7; color:#92400e; } .rozet.d { background:#fee2e2; color:#991b1b; } .rozet.n { background:var(--alan); color:var(--soluk); }
   .piyasa { font-size:13px; margin-top:2px; } .kar { font-weight:700; } .kar.y { color:#15803d; } .kar.o { color:#b45309; } .kar.d { color:#b91c1c; }
+  .sorun { display:grid; grid-template-columns:46px 1fr 90px 32px; gap:8px; align-items:center; padding:10px 0; border-top:1px solid var(--cizgi); }
+  .sorun:first-child { border-top:0; } .sorun .kel { grid-column:2 / 5; font-size:12px; padding:6px 8px; color:var(--soluk); }
+  .sorun.kapali .ad, .sorun.kapali .tl { opacity:.55; } .sorun .sil { background:none; border:0; font-size:18px; color:var(--soluk); cursor:pointer; padding:0; }
+  .sorun-alt { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-top:10px; font-size:14px; }
   .ozet-satir { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:12px 0 4px; color:var(--soluk); font-size:14px; }
   details summary { cursor:pointer; color:var(--ana); font-size:14px; font-weight:550; margin-top:12px; }
   .not { color:var(--soluk); font-size:13px; margin:8px 0 0; }
@@ -648,6 +661,14 @@ SAYFA = r"""<!DOCTYPE html>
 </section>
 
 <section class="kart genis">
+  <h2><span class="ikon">🔧</span>Kabul ettigim sorunlar</h2>
+  <p class="aciklama">Tikli sorunu olan arabalar da gelsin: elenmez, tamir maliyeti kar hesabindan duser, mesajda "en fazla su kadar teklif et" yazar. Tiksiz sorun gorulurse ilan elenir. Kelimeler ilanda aranir (Ingilizce, virgulle), Gemini de fotograf ve aciklamadan bakar.</p>
+  <div id="sorun_listesi"></div>
+  <div class="sorun-alt"><button class="ikincil" id="sorun_ekle" type="button">+ Sorun ekle</button>
+    <label>Sorunlu arabada pazarlik payi % <input type="number" inputmode="numeric" id="sorun_pazarlik_yuzde" style="width:70px"></label></div>
+</section>
+
+<section class="kart genis">
   <h2><span class="ikon">🤖</span>Yapay zeka</h2>
   <p class="aciklama">Ilani ve fotograflari yapay zeka okusun, sadece begendiklerini gondersin. Google Gemini ucretsiz. Ucretsiz kota dolarsa bot kendi puanlamasina gecer.</p>
   <label class="satir" style="border-top:0"><span class="metin"><b>Yapay zeka degerlendirmesi</b><small id="api_durum"></small></span><span class="anahtar"><input type="checkbox" id="ai_aktif"><i></i></span></label>
@@ -707,7 +728,7 @@ const KATALOG = {
   "Lincoln": ["Town Car","MKZ"]
 };
 const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mercedes"]};
-const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil","facebook_arama_dakika","facebook_ilan_sayisi"];
+const SAYI = ["sorun_pazarlik_yuzde","min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil","facebook_arama_dakika","facebook_ilan_sayisi"];
 const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","facebook_aktif","facebook_detay","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
 const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar","apify_actor","facebook_konum"];
@@ -798,6 +819,29 @@ function saglayiciCiz() {
 }
 document.querySelectorAll("#saglayici .cip").forEach(c => c.onclick = () => { saglayici = c.dataset.s; saglayiciCiz(); degisti(); });
 
+// ---- kabul ettigim sorunlar
+let sorunlar = [];
+function sorunCiz() {
+  const kutu = $("sorun_listesi"); kutu.innerHTML = "";
+  sorunlar.forEach((x, n) => {
+    const el = document.createElement("div"); el.className = "sorun" + (x.tavir === "dus" ? "" : " kapali");
+    el.innerHTML = `<label class="anahtar" title="Tikli: bu sorunlu arabalar da gelsin"><input type="checkbox" ${x.tavir === "dus" ? "checked" : ""}><i></i></label>
+      <input class="ad" value="${kacis(x.ad)}" placeholder="Sorun adi">
+      <input class="tl" type="number" inputmode="numeric" value="${+x.maliyet || 0}" title="Tahmini tamir maliyeti ($)">
+      <button class="sil" type="button" title="Sil">✕</button>
+      <input class="kel" value="${kacis((x.kelimeler || []).join(", "))}" placeholder="ilanda aranacak kelimeler, virgulle">`;
+    const tik = el.querySelector("input[type=checkbox]");
+    tik.onchange = () => { x.tavir = tik.checked ? "dus" : "ele"; el.classList.toggle("kapali", !tik.checked); };
+    el.querySelector(".ad").oninput = e => x.ad = e.target.value;
+    el.querySelector(".tl").oninput = e => x.maliyet = e.target.value;
+    el.querySelector(".kel").oninput = e => x.kelimeler = e.target.value.split(",").map(k => k.trim()).filter(Boolean);
+    el.querySelector(".sil").onclick = () => { sorunlar.splice(n, 1); sorunCiz(); degisti(); };
+    kutu.appendChild(el);
+  });
+}
+$("sorun_ekle").onclick = () => { sorunlar.push({ad: "", maliyet: 0, tavir: "dus", kelimeler: []}); sorunCiz(); degisti();
+  const s = document.querySelectorAll("#sorun_listesi .ad"); s[s.length - 1].focus(); };
+
 // ---- yukle / kaydet
 function topla() {
   const g = {};
@@ -813,6 +857,7 @@ function topla() {
   g.eposta_adres = $("eposta_adres").value;
   g.eposta_uygulama_sifresi = $("eposta_uygulama_sifresi").value;
   g.ai_saglayici = saglayici;
+  g.sorunlar = sorunlar.filter(x => String(x.ad).trim()).map(x => ({ad: x.ad, maliyet: +x.maliyet || 0, tavir: x.tavir, kelimeler: x.kelimeler || []}));
   return g;
 }
 function degisti() {
@@ -833,6 +878,7 @@ async function yukle() {
   LISTE.forEach(k => $(k).value = (a[k] || []).join("\n"));
   YAZI.forEach(k => $(k).value = a[k] ?? "");
   secim = (a.aranan_modeller || []).map(kucuk); ciz();
+  sorunlar = JSON.parse(JSON.stringify(a.sorunlar || [])); sorunCiz();
   tablo = a.bolge_tablosu || []; bolgeSecim = a.craigslist_bolgeleri || [];
   merkez = a.merkez_lat != null ? [a.merkez_lat, a.merkez_lon] : null;
   const yer = $("merkez_ad");
@@ -885,7 +931,8 @@ function para(n) { return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString(); }
 function karSatiri(i) {
   if (!i.piyasa && i.kar == null) return "";
   const k = i.kar == null ? "" : ` · <span class="kar ${i.kar >= 1000 ? "y" : i.kar > 0 ? "o" : "d"}">kar ~${para(i.kar)}</span>`;
-  return `<div class="piyasa">💰 ${i.piyasa ? "piyasa ~" + para(i.piyasa) : "piyasa ?"}${k}</div>`;
+  const t = i.teklif != null && i.fiyat && i.teklif < i.fiyat ? ` · 🤝 en fazla ${i.teklif > 0 ? para(i.teklif) : "-"}` : "";
+  return `<div class="piyasa">💰 ${i.piyasa ? "piyasa ~" + para(i.piyasa) : "piyasa ?"}${k}${t}</div>`;
 }
 function rozet(p) {
   if (p == null) return '<span class="rozet n">-</span>';

@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 import ai_degerlendir
 import kural_puan
 import piyasa
+import sorunlar
 
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
@@ -127,7 +128,7 @@ def veritabani_ac():
     sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
     for sutun, tip in (("aciklama", "TEXT"), ("puan", "INTEGER"), ("mil", "INTEGER"), ("yil", "INTEGER"),
                        ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT"), ("yorum", "TEXT"),
-                       ("piyasa", "INTEGER"), ("kar", "INTEGER")):
+                       ("piyasa", "INTEGER"), ("kar", "INTEGER"), ("teklif", "INTEGER")):
         if sutun not in sutunlar:   # eski veritabanina yeni sutun ekle
             db.execute(f"ALTER TABLE ilanlar ADD COLUMN {sutun} {tip}")
     db.execute("CREATE TABLE IF NOT EXISTS meta (anahtar TEXT PRIMARY KEY, deger TEXT)")
@@ -158,14 +159,15 @@ def ilan_kaydet(db, ilan, gonderildi, sebep):
     yil = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", ilan.get("baslik") or "")
     db.execute("""INSERT OR REPLACE INTO ilanlar
         (id, kaynak, baslik, fiyat, konum, link, telefon, ilk_gorulme, son_gorulme, gonderildi, elenme_sebebi,
-         aciklama, puan, mil, yil, foto, ozet, degerlendirme, yorum, piyasa, kar)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+         aciklama, puan, mil, yil, foto, ozet, degerlendirme, yorum, piyasa, kar, teklif)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (ilan["id"], ilan["kaynak"], ilan["baslik"], ilan["fiyat"], ilan["konum"],
          ilan["link"], ilan.get("telefon"), eski[0] if eski else simdi, simdi, int(gonderildi), sebep,
          ((ilan.get("aciklama") or "") + " || " + (ilan.get("ozellikler") or "")).strip(" |"),
          puan, ilan.get("mil"), int(yil.group(1)) if yil else None,
          (ilan.get("fotolar") or [None])[0], ozet, degerlendirme, ilan.get("yorum"),
-         (ilan.get("piyasa") or {}).get("piyasa"), (ilan.get("piyasa") or {}).get("kar")))
+         (ilan.get("piyasa") or {}).get("piyasa"), (ilan.get("piyasa") or {}).get("kar"),
+         (ilan.get("piyasa") or {}).get("teklif")))
     db.commit()
 
 
@@ -503,6 +505,13 @@ def degerlendir(ilan, ayar, db):
             and ilan["fiyat"] % 100 in (95, 98, 99):
         return False, f"bayi tipi fiyat ({ilan['fiyat']})", [], []
 
+    # panelde tikledigin (kabul ettigin) sorunlar: ilan elenmez, tamir maliyeti kar hesabina girer
+    ilan["sorunlar"] = sorunlar.metinde_bul(metin, ayar)
+    _, kabul_etmedigin = sorunlar.ayir(ilan["sorunlar"], ayar)
+    if kabul_etmedigin:
+        return False, "kabul etmedigin sorun: " + ", ".join(kabul_etmedigin), [], []
+    metin = sorunlar.kabul_edilenleri_sil(metin, ayar)
+
     kotu = kelime_var_mi(metin, ayar["elenecek_kelimeler"], olumsuzu_say=False)
     if kotu:
         return False, "elenen kelime: " + ", ".join(kotu), [], []
@@ -704,7 +713,7 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
         ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum, "link": link,
                 "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else [],
                 "aciklama_erisilemez": not aciklama and id_.startswith(("ou-", "fb-"))}
-        kp, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+        kp, arti, eksi = kural_puan.puanla(ilan, uyarilar, ayar)
         ilan["kural"] = (kp, arti, eksi)
         ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
         if not ai:
@@ -722,8 +731,9 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
             sebep = f"ortak puan dusuk ({ilan['ortak']}/10, yapay zeka {ai['puan']}, bot {kp}): {ai['gerekce']}"
         ilan["yorum"] = "\n".join(yorum_satirlari(ilan, [], uyarilar))
         db.execute("UPDATE ilanlar SET puan=?, ozet=?, yorum=?, degerlendirme='yapay zeka + bot', gonderildi=?, "
-                   "elenme_sebebi=?, piyasa=?, kar=? WHERE id=?",
-                   (ilan["ortak"], ai.get("gerekce"), ilan["yorum"], int(uygun), sebep, pz["piyasa"] or 0, pz["kar"], id_))
+                   "elenme_sebebi=?, piyasa=?, kar=?, teklif=? WHERE id=?",
+                   (ilan["ortak"], ai.get("gerekce"), ilan["yorum"], int(uygun), sebep, pz["piyasa"] or 0, pz["kar"],
+                    pz.get("teklif"), id_))
         db.commit()
         log(f"  yapay zeka sonradan puanladi: {baslik[:45]} -> ortak {ilan['ortak']}/10")
 
@@ -822,7 +832,7 @@ def bir_tur(ayar, db, ilk_tur):
                 uyarilar.append("ilan aciklamasi okunamadi, filtre sadece basliga bakti")
             if gonder:
                 # hem botun kural puani hem (aciksa) yapay zeka puani hesaplanir, ikisinden ortak puan cikar
-                puan, arti, eksi = kural_puan.puanla(ilan, uyarilar)
+                puan, arti, eksi = kural_puan.puanla(ilan, uyarilar, ayar)
                 ilan["kural"] = (puan, arti, eksi)
                 ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
                 aciklama_var = bool((ilan.get("aciklama") or "").strip())

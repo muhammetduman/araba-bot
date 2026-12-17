@@ -39,9 +39,13 @@ EKSI = [
 ]
 
 
-def puanla(ilan, uyarilar):
-    """(puan, artilar, eksiler) dondurur. Puan 1-10."""
-    metin = " ".join([ilan.get("baslik", ""), ilan.get("aciklama", ""), ilan.get("ozellikler", "")]).lower()
+def puanla(ilan, uyarilar, ayar=None):
+    """(puan, artilar, eksiler) dondurur. Puan 1-10.
+    Panelde kabul ettigin sorunlar (tikli) puani dusurmez; onlarin maliyeti kar hesabina girer."""
+    metin = " ".join([ilan.get("baslik") or "", ilan.get("aciklama") or "", ilan.get("ozellikler") or ""]).lower()
+    if ayar is not None:
+        import sorunlar
+        metin = sorunlar.kabul_edilenleri_sil(metin, ayar)
     puan = 5.0
     artilar, eksiler = [], []
     for desen, deger, ad in ARTI:

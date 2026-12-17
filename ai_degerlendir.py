@@ -22,7 +22,7 @@ The buyer:
 - Does DIY repairs: brakes, axles, hoses, suspension, sensors, general bolt-on work.
 - Does NOT touch engine internals or transmissions. Any sign of engine or transmission trouble
   (slipping, hard shifts, knocking, overheating, head gasket, burning oil, check engine for misfire
-  or transmission codes) makes the car a pass.
+  or transmission codes) makes the car a pass, unless the buyer's accepted problems list below includes it.
 - Wants to avoid curbstoners (people flipping cars while posing as private owners) and dealers.
   This is a HARD rule: if the seller looks like a dealer or a curbstoner (dealer photos, several cars
   for sale, "just bought it", "selling for a friend", title not in seller's name, the bot's own warnings
@@ -79,6 +79,7 @@ SEMA = {
         "piyasa_fiyati_alt": {"type": "integer"},
         "piyasa_fiyati_ust": {"type": "integer"},
         "piyasa_notu": {"type": "string"},
+        "gorulen_sorunlar": {"type": "array", "items": {"type": "string"}},
         "motor_sanziman_riski": {"type": "string", "enum": ["dusuk", "orta", "yuksek", "bilinmiyor"]},
         "satici_tipi": {"type": "string", "enum": ["sahibinden", "curbstoner_suphesi", "bayi"]},
         "galeri_isareti_fotoda": {"type": "boolean"},
@@ -86,7 +87,7 @@ SEMA = {
         "saticiya_sorular": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["karar", "puan", "tahmini_satis_fiyati", "tahmini_tamir_maliyeti", "tahmini_net_kar",
-                 "piyasa_fiyati_alt", "piyasa_fiyati_ust", "piyasa_notu", "motor_sanziman_riski", "satici_tipi", "galeri_isareti_fotoda", "gerekce",
+                 "piyasa_fiyati_alt", "piyasa_fiyati_ust", "piyasa_notu", "gorulen_sorunlar", "motor_sanziman_riski", "satici_tipi", "galeri_isareti_fotoda", "gerekce",
                  "saticiya_sorular"],
     "additionalProperties": False,
 }
@@ -108,6 +109,19 @@ def _sistem(ayar):
         kurallar.append("Good signs, raise puan: " + ", ".join(ayar["artı_kelimeler"][:30]) + ".")
     if ayar.get("curbstoner_kelimeler"):
         kurallar.append("Curbstoner signs: " + ", ".join(ayar["curbstoner_kelimeler"][:30]) + ".")
+    import sorunlar
+    kabul = [f"{x['ad']} (~${x.get('maliyet', 0)})" for x in sorunlar.liste(ayar) if x.get("tavir") == "dus"]
+    red = [x["ad"] for x in sorunlar.liste(ayar) if x.get("tavir") == "ele"]
+    if kabul:
+        kurallar.append("Problems the buyer ACCEPTS and fixes himself (he wants these cars, they are his chance to "
+                        "negotiate the price down): " + "; ".join(kabul) + ". Do NOT pass or lower puan just "
+                        "because of these; put their cost into tahmini_tamir_maliyeti instead (the profit cap still applies, "
+                        "but judge profit at a realistic negotiated price, about 15% below asking).")
+    if red:
+        kurallar.append("Problems the buyer does NOT accept (karar ele): " + ", ".join(red) + ".")
+    if kabul or red:
+        kurallar.append("gorulen_sorunlar: list the names (exactly as written above) of the problems from these two "
+                        "lists that the listing or photos show. Empty list if none.")
     if str(ayar.get("ai_ek_kurallar", "")).strip():
         kurallar.append("Extra rules from the buyer (may be in Turkish, follow them):\n" + str(ayar["ai_ek_kurallar"]).strip()[:3000])
     return metin + "\n\nThe buyer's current filter settings:\n- " + "\n- ".join(k for k in kurallar if k)
@@ -360,6 +374,8 @@ def _duzelt(sonuc):
     for k, v in (("karar", "gonder"), ("motor_sanziman_riski", "bilinmiyor"), ("satici_tipi", "sahibinden"),
                  ("gerekce", ""), ("piyasa_notu", "")):
         sonuc[k] = str(sonuc.get(k) or v)
+    if not isinstance(sonuc.get("gorulen_sorunlar"), list):
+        sonuc["gorulen_sorunlar"] = []
     if not isinstance(sonuc.get("saticiya_sorular"), list):
         sonuc["saticiya_sorular"] = [str(sonuc["saticiya_sorular"])] if sonuc.get("saticiya_sorular") else []
     g = sonuc.get("galeri_isareti_fotoda")
@@ -415,7 +431,7 @@ def gemini_link_ile(ilan, ayar, log, uyarilar=None):
              "Evaluate it as described. Reply with ONLY a JSON object with these keys: "
              "karar (\"gonder\" or \"ele\"), puan (1-10 integer), tahmini_satis_fiyati, tahmini_tamir_maliyeti, "
              "tahmini_net_kar, piyasa_fiyati_alt, piyasa_fiyati_ust (integers, dollars), "
-             "piyasa_notu (Turkish, one sentence), motor_sanziman_riski (dusuk/orta/yuksek/bilinmiyor), "
+             "piyasa_notu (Turkish, one sentence), gorulen_sorunlar (list of problem names from the lists), motor_sanziman_riski (dusuk/orta/yuksek/bilinmiyor), "
              "satici_tipi (sahibinden/curbstoner_suphesi/bayi), galeri_isareti_fotoda (boolean), "
              "gerekce (Turkish, two short sentences), saticiya_sorular (English, max 3), "
              "sayfa_okundu (true only if you actually read the seller's description on the page), "

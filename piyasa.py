@@ -64,8 +64,18 @@ def hesapla(ilan, ai=None, db=None, ayar=None):
         alt, ust = ust, alt
     ai_orta = (alt + ust) // 2 if alt and ust else (alt or ust or None)
     satis = (ai or {}).get("tahmini_satis_fiyati") or ai_orta or bot_medyan
-    tamir = max(0, (ai or {}).get("tahmini_tamir_maliyeti") or 0)
+    # kabul ettigin sorunlar: botun metinde buldugu + Gemini'nin gordugu
+    import sorunlar
+    if "sorunlar" not in ilan:
+        ilan["sorunlar"] = sorunlar.metinde_bul(" ".join([ilan.get("baslik") or "", ilan.get("aciklama") or ""]), ayar)
+    adlar = list(dict.fromkeys(list(ilan.get("sorunlar") or []) + list((ai or {}).get("gorulen_sorunlar") or [])))
+    sorun_tamir, dus = sorunlar.tamir_toplami(adlar, ayar)
+    tamir = max(0, (ai or {}).get("tahmini_tamir_maliyeti") or 0, sorun_tamir)
+    if ai is not None:
+        ai["tahmini_tamir_maliyeti"] = tamir
     kar = satis - fiyat - tamir if (satis and fiyat) else None
+    hedef = int(ayar.get("hedef_net_kar", 1000) or 0)
+    teklif = satis - tamir - hedef if satis else None   # hedef kar kalsin diye verilebilecek en yuksek fiyat
     if ai is not None and kar is not None:
         ai["tahmini_net_kar"] = kar   # modelin kendi hesabina guvenme, kodla hesapla
 
@@ -83,14 +93,23 @@ def hesapla(ilan, ai=None, db=None, ayar=None):
         satirlar.append("💰 Piyasa: tahmin yok (yapay zeka kullanilamadi, benzer ilan az)")
     if (ai or {}).get("piyasa_notu"):
         satirlar.append("📝 " + ai["piyasa_notu"])
+    if dus:
+        satirlar.append("🔧 Sorunlar: " + ", ".join(f"{a} (~${m:,})" for a, m in dus))
     if kar is not None:
-        hedef = int(ayar.get("hedef_net_kar", 1000) or 0)
         isaret = "✅" if kar >= hedef else ("🟡" if kar > 0 else "❌")
         kar_yazi = f"{'-' if kar < 0 else ''}${abs(kar):,}"
         satirlar.append(f"🧮 Kar: satis ~${satis:,} - alis ${fiyat:,}" + (f" - tamir ~${tamir:,}" if tamir else "")
                         + f" = {kar_yazi} {isaret}" + (f" (hedef ${hedef:,})" if hedef else "")
                         + ("" if ai else " (sadece bot tahmini)"))
-    ilan["piyasa"] = {"piyasa": ai_orta or bot_medyan, "kar": kar, "satirlar": satirlar}
+    if teklif is not None and fiyat and teklif < fiyat:
+        if teklif > 0:
+            satirlar.append(f"🤝 Pazarlik: en fazla ${teklif:,} teklif et (ilan fiyatindan ${fiyat - teklif:,} asagi)")
+        else:
+            satirlar.append("🤝 Pazarlik: bu fiyattan hedef kar cikmaz")
+    elif teklif is not None and fiyat and dus:
+        satirlar.append(f"🤝 Pazarlik: ${teklif:,}'a kadar odesen bile hedef kar kalir")
+    ilan["piyasa"] = {"piyasa": ai_orta or bot_medyan, "kar": kar, "teklif": teklif, "sorunlar": [a for a, _ in dus],
+                      "satirlar": satirlar}
     return ilan["piyasa"]
 
 
@@ -115,13 +134,17 @@ def karla_sinirla(ilan, ayar):
     if not ai or ilan.get("ortak") is None or pz.get("kar") is None:
         return ilan.get("ortak")
     hedef = int(ayar.get("hedef_net_kar", 1000) or 0)
-    sinir = kar_siniri(pz["kar"], hedef)
+    kar = pz["kar"]
+    if pz.get("sorunlar") and ilan.get("fiyat"):
+        # kabul ettigin sorunu olan arabada fiyat kirilir: pazarlik payini kara say
+        kar += ilan["fiyat"] * int(ayar.get("sorun_pazarlik_yuzde", 15)) // 100
+    sinir = kar_siniri(kar, hedef)
     if sinir is not None and ilan["ortak"] > sinir:
         eski = ilan["ortak"]
         ilan["ortak"] = sinir
         kar = pz["kar"]
-        ilan["kar_notu"] = (f"💸 Kar {'-' if kar < 0 else ''}${abs(kar):,}, hedef ${hedef:,} altinda: "
-                            f"puan {eski} -> {sinir}")
-        if kar < 0:
+        ilan["kar_notu"] = (f"💸 Kar {'-' if kar < 0 else ''}${abs(kar):,}, hedef ${hedef:,} altinda"
+                            + (" (pazarlik payi sayildi)" if pz.get("sorunlar") else "") + f": puan {eski} -> {sinir}")
+        if sinir <= 2:
             ai["karar"] = "ele"
     return ilan["ortak"]
