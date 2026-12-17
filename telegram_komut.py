@@ -53,6 +53,7 @@ YARDIM = """Komutlar:
 /dealerfiyat ac|kapat - 4995, 2999 gibi bayi fiyatlarini ele
 /eposta ac|kapat - Gmail'deki ilan e-postalarini okuma
 /ebay ac|kapat - eBay Motors aramasi
+/facebook ac|kapat - Facebook Marketplace (Apify verisi)
 /panel - telefondan ya da bilgisayardan ayar paneline giris linki
 /guncelle - botu en son surume gunceller ve yeniden baslatir
 /durum - bot calisiyor mu
@@ -186,14 +187,14 @@ def komutu_isle(metin, durum_fn):
             TARA_SAYACI[0] += 1
             TARA.set()
             return "🔎 Taramaya basliyorum, yeni uygun ilan olursa birazdan gelir."
-        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/ai", "/craigslist", "/unclehenrys", "/ihale", "/kredibirligi", "/dealerfiyat") \
+        if komut in ("/foto", "/sahibinden", "/offerup", "/eposta", "/ebay", "/facebook", "/ai", "/craigslist", "/unclehenrys", "/ihale", "/kredibirligi", "/dealerfiyat") \
                 and len(arg) == 1 and arg[0].lower() in ACIK + KAPALI:
             alan = {"/foto": "ai_aktif", "/sahibinden": "sadece_sahibinden", "/craigslist": "craigslist_aktif",
-                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/ai": "ai_aktif",
+                    "/offerup": "offerup_aktif", "/eposta": "eposta_aktif", "/ebay": "ebay_aktif", "/facebook": "facebook_aktif", "/ai": "ai_aktif",
                     "/unclehenrys": "unclehenrys_aktif", "/ihale": "ihale_aktif", "/kredibirligi": "kredibirligi_aktif", "/dealerfiyat": "dealer_fiyat_ele"}[komut]
             acik = arg[0].lower() in ACIK
             cevap = _kaydet({alan: acik})
-            if komut in ("/craigslist", "/offerup", "/unclehenrys", "/ihale", "/kredibirligi") and cevap.startswith("✅"):
+            if komut in ("/craigslist", "/offerup", "/facebook", "/unclehenrys", "/ihale", "/kredibirligi") and cevap.startswith("✅"):
                 cevap = f"{'▶️' if acik else '⏸️'} {komut[1:].capitalize()} {'basladi' if acik else 'durdu'}. " \
                         "Bir sonraki turda gecerli (hemen icin /tara)."
             return cevap

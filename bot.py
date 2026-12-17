@@ -488,6 +488,11 @@ def degerlendir(ilan, ayar, db):
         return False, f"yil eski ({yil})", [], []
     if ilan.get("mil") and ilan["mil"] > ayar["max_mil"]:
         return False, f"mil fazla ({ilan['mil']:,})", [], []
+    if ilan.get("dealer") and ayar.get("sadece_sahibinden", True):
+        return False, "galeri/bayi: " + ilan["dealer"], [], []
+    yaricap = int(ayar.get("merkez_yaricap_mil") or 200)
+    if ilan.get("mesafe") is not None and ilan["mesafe"] > yaricap:
+        return False, f"uzak ({ilan['mesafe']} mil > {yaricap})", [], []
 
     modeller = [m.lower() for m in ayar.get("aranan_modeller", [])]
     if modeller and not any(model_gecer_mi(m, metin) for m in modeller):
@@ -618,6 +623,11 @@ def kaynaklar(ayar, db):
             if ayar.get(sy.get("grup", "sayfa") + "_aktif", True):
                 liste.append((sy["ad"].lower(), "pg-",
                               lambda sy=sy: sayfa_izle.sayfa_ilanlari(sy["ad"], sy["url"]), None))
+    if ayar.get("facebook_aktif", True) and not PC_OFFERUP:
+        import facebook_apify
+        if str(ayar.get("apify_token") or "").strip() or facebook_apify.JSON_KLASORU.is_dir():
+            # Apify'daki hazir veri okunur, Facebook'a baglanilmaz; aciklama yok, baslik + alt bilgiyle degerlendirilir
+            liste.append(("facebook", "fb-", lambda: facebook_apify.facebook_ara(ayar, log), None))
     if ayar.get("eposta_aktif") and ayar.get("eposta_adres"):
         import eposta
         # e-postadaki bilgi yeterli, ilan sayfasini acmiyoruz (Facebook giris istiyor)
@@ -660,7 +670,7 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
         uyarilar = [x.lstrip("⚠️ ").strip() for x in (yorum or "").splitlines() if x.startswith("⚠️")]
         ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum, "link": link,
                 "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else [],
-                "aciklama_erisilemez": not aciklama and id_.startswith("ou-")}
+                "aciklama_erisilemez": not aciklama and id_.startswith(("ou-", "fb-"))}
         kp, arti, eksi = kural_puan.puanla(ilan, uyarilar)
         ilan["kural"] = (kp, arti, eksi)
         ai = ai_degerlendir.degerlendir(ilan, ayar, uyarilar, log)
@@ -708,7 +718,8 @@ def bir_tur(ayar, db, ilk_tur):
         log(f"{ad}: {len(ilanlar)} ilan bulundu")
 
         # bu kaynak ilk kez taraniyorsa mevcut ilanlari sessizce kaydet (yeni eklenen site telefonu bombalamasin)
-        kaynak_ilk = ilk_tur or db.execute(
+        # Facebook verisini Muhammet kendisi Apify'da cekiyor: ilk seferde de degerlendirilsin (tur siniri yine gecerli)
+        kaynak_ilk = ilk_tur or onek != "fb-" and db.execute(
             "SELECT COUNT(*) FROM ilanlar WHERE id LIKE ?", (onek + "%",)).fetchone()[0] == 0
         kaynak_gonderilen = kaynak_atlanan = 0
         if kaynak_ilk and not ilk_tur and "--hepsi" not in sys.argv:

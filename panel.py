@@ -43,7 +43,7 @@ ALANLAR = {
     "merkez_zip": str, "merkez_yaricap_mil": int, "otomatik_bolge": bool,
     "craigslist_aktif": bool, "offerup_aktif": bool, "offerup_sehir": str, "offerup_yaricap_mil": int,
     "unclehenrys_aktif": bool, "ihale_aktif": bool, "kredibirligi_aktif": bool,
-    "eposta_aktif": bool, "ebay_aktif": bool,
+    "eposta_aktif": bool, "ebay_aktif": bool, "facebook_aktif": bool, "apify_actor": str,
     "aranan_modeller": list,
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
@@ -55,6 +55,7 @@ VARSAYILAN = {
     "craigslist_aktif": True, "offerup_aktif": True, "offerup_sehir": "portland-me", "offerup_yaricap_mil": 200,
     "unclehenrys_aktif": False, "ihale_aktif": False, "kredibirligi_aktif": False,
     "eposta_aktif": False, "ebay_aktif": False, "dealer_fiyat_ele": True,
+    "facebook_aktif": True, "apify_actor": "U5DUNxhH3qKt5PnCf",
     "merkez_zip": "", "merkez_yaricap_mil": 200, "otomatik_bolge": True,
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
@@ -112,6 +113,9 @@ def gelen_ayari_uygula(gelen):
     g_anahtar = str(gelen.get("gemini_api_key", "")).strip()
     if g_anahtar:
         ayar["gemini_api_key"] = g_anahtar
+    a_token = str(gelen.get("apify_token", "")).strip()
+    if a_token:
+        ayar["apify_token"] = a_token
     if ayar.get("ai_saglayici") not in ("gemini", "claude"):
         hatalar.append("Yapay zeka saglayicisi gemini ya da claude olmali")
     # merkez zip degistiyse yerini bul (bolgeler, OfferUp ve eBay buna gore ayarlanir)
@@ -147,6 +151,7 @@ def disari_ver(ayar):
     d["gemini_key_var"] = bool(str(ayar.get("gemini_api_key", "")).strip())
     d["eposta_ayarli"] = bool(str(ayar.get("eposta_uygulama_sifresi", "")).strip())
     d["ebay_ayarli"] = bool(str(ayar.get("ebay_app_id", "")).strip())
+    d["apify_ayarli"] = bool(str(ayar.get("apify_token", "")).strip())
     import konum
     d["merkez_ad"] = ayar.get("merkez_ad", "")
     d["merkez_lat"], d["merkez_lon"] = ayar.get("merkez_lat"), ayar.get("merkez_lon")
@@ -230,8 +235,10 @@ def ilanlari_listele(sorgu):
         kosul.append("id LIKE 'cl-%'")
     elif kaynak == "offerup":
         kosul.append("id LIKE 'ou-%'")
+    elif kaynak == "facebook":
+        kosul.append("(id LIKE 'fb-%' OR kaynak LIKE 'Facebook%')")
     elif kaynak == "diger":
-        kosul.append("id NOT LIKE 'cl-%' AND id NOT LIKE 'ou-%'")
+        kosul.append("id NOT LIKE 'cl-%' AND id NOT LIKE 'ou-%' AND id NOT LIKE 'fb-%' AND kaynak NOT LIKE 'Facebook%'")
     try:
         gun = max(1, min(365, int(al("gun", "14"))))
     except ValueError:
@@ -513,7 +520,7 @@ SAYFA = r"""<!DOCTYPE html>
   <div class="araclar">
     <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option><option value="yorumlanan">Puanladiklarim</option></select>
     <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option><option value="kar">En karli</option></select>
-    <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="diger">Ihale ve diger</option></select>
+    <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="facebook">Facebook</option><option value="diger">Ihale ve diger</option></select>
     <select id="f_gun"><option value="3">Son 3 gun</option><option value="7">Son 7 gun</option><option value="14" selected>Son 14 gun</option><option value="60">Son 60 gun</option></select>
   </div>
   <input type="search" id="f_q" placeholder="Baslikta ara (ornek: civic)" style="margin-top:8px">
@@ -580,6 +587,12 @@ SAYFA = r"""<!DOCTYPE html>
   <label class="satir"><span class="metin"><b>Uncle Henry's</b><small>Su an ilanlari okuyamiyor</small></span><span class="anahtar"><input type="checkbox" id="unclehenrys_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>Devlet ihaleleri</b><small>Public Surplus, Municibid</small></span><span class="anahtar"><input type="checkbox" id="ihale_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>Kredi birligi ilanlari</b><small>Coast CCU</small></span><span class="anahtar"><input type="checkbox" id="kredibirligi_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Facebook Marketplace (Apify)</b><small id="facebook_not">Apify'daki actor'unun son sonuclari</small></span><span class="anahtar"><input type="checkbox" id="facebook_aktif"><i></i></span></label>
+  <div class="izgara blok">
+    <div><label class="baslik" for="apify_token">Apify API token</label><input type="password" id="apify_token" autocomplete="off"></div>
+    <div><label class="baslik" for="apify_actor">Apify actor id</label><input type="text" id="apify_actor" autocomplete="off"></div>
+  </div>
+  <p class="not">Token: Apify &gt; Settings &gt; API &amp; Integrations. Bot actor'un son basarili calismasini okur, Apify'da Schedule kurarsan ilanlar taze gelir.</p>
   <label class="satir"><span class="metin"><b>E-posta uyarilari</b><small id="eposta_not">Facebook, cars.com, AutoTempest</small></span><span class="anahtar"><input type="checkbox" id="eposta_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>eBay Motors</b><small id="ebay_not">Yakindan teslim</small></span><span class="anahtar"><input type="checkbox" id="ebay_aktif"><i></i></span></label>
 </section>
@@ -666,9 +679,9 @@ const KATALOG = {
 };
 const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mercedes"]};
 const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil"];
-const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif","otomatik_bolge"];
+const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","facebook_aktif","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
-const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar"];
+const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar","apify_actor"];
 let saglayici = "gemini";
 const $ = id => document.getElementById(id);
 const kucuk = s => s.toLowerCase();
@@ -767,6 +780,7 @@ function topla() {
   g.craigslist_bolgeleri = bolgeSecim;
   g.anthropic_api_key = $("anthropic_api_key").value;
   g.gemini_api_key = $("gemini_api_key").value;
+  g.apify_token = $("apify_token").value;
   g.ai_saglayici = saglayici;
   return g;
 }
@@ -795,7 +809,9 @@ async function yukle() {
   yer.className = "yer" + (a.merkez_ad ? "" : " bos");
   bolgeCiz();
   $("bolge_kutu").hidden = !!merkez; $("tek_arama_not").hidden = !merkez;
-  $("anthropic_api_key").value = ""; $("gemini_api_key").value = "";
+  $("anthropic_api_key").value = ""; $("gemini_api_key").value = ""; $("apify_token").value = "";
+  $("apify_token").placeholder = a.apify_ayarli ? "Kayitli (degistirmek icin yenisini yapistir)" : "apify_api_...";
+  if (!a.apify_ayarli) $("facebook_not").textContent = "Apify token girilmemis (ya da facebook_json klasorune JSON koy)";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
   $("gemini_api_key").placeholder = a.gemini_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "AIza...";
   saglayici = a.ai_saglayici || "gemini";
