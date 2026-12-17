@@ -116,5 +116,12 @@
   "dealer_fiyat_ele": true,
   "ai_saglayici": "gemini",
   "gemini_api_key": "",
-  "gemini_model": "gemini-3.6-flash"
+  "gemini_model": "gemini-3.6-flash",
+  "facebook_aktif": true,
+  "apify_token": "",
+  "apify_actor": "U5DUNxhH3qKt5PnCf",
+  "facebook_arama_dakika": 1440,
+  "facebook_ilan_sayisi": 25,
+  "facebook_konum": "103121573060967",
+  "facebook_detay": false
 }

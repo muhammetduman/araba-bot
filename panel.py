@@ -43,7 +43,8 @@ ALANLAR = {
     "merkez_zip": str, "merkez_yaricap_mil": int, "otomatik_bolge": bool,
     "craigslist_aktif": bool, "offerup_aktif": bool, "offerup_sehir": str, "offerup_yaricap_mil": int,
     "unclehenrys_aktif": bool, "ihale_aktif": bool, "kredibirligi_aktif": bool,
-    "eposta_aktif": bool, "ebay_aktif": bool,
+    "eposta_aktif": bool, "ebay_aktif": bool, "facebook_aktif": bool, "apify_actor": str,
+    "facebook_arama_dakika": int, "facebook_ilan_sayisi": int, "facebook_konum": str, "facebook_detay": bool,
     "aranan_modeller": list,
     "elenecek_kelimeler": list, "sari_bayrak_kelimeler": list,
     "artı_kelimeler": list, "curbstoner_kelimeler": list,
@@ -55,6 +56,8 @@ VARSAYILAN = {
     "craigslist_aktif": True, "offerup_aktif": True, "offerup_sehir": "portland-me", "offerup_yaricap_mil": 200,
     "unclehenrys_aktif": False, "ihale_aktif": False, "kredibirligi_aktif": False,
     "eposta_aktif": False, "ebay_aktif": False, "dealer_fiyat_ele": True,
+    "facebook_aktif": True, "apify_actor": "U5DUNxhH3qKt5PnCf",
+    "facebook_arama_dakika": 1440, "facebook_ilan_sayisi": 25, "facebook_konum": "103121573060967", "facebook_detay": False,
     "merkez_zip": "", "merkez_yaricap_mil": 200, "otomatik_bolge": True,
     "sari_bayrak_kelimeler": [], "aranan_modeller": [],
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
@@ -112,6 +115,21 @@ def gelen_ayari_uygula(gelen):
     g_anahtar = str(gelen.get("gemini_api_key", "")).strip()
     if g_anahtar:
         ayar["gemini_api_key"] = g_anahtar
+    g_adres = str(gelen.get("eposta_adres", "")).strip()
+    if g_adres:
+        ayar["eposta_adres"] = g_adres
+    g_sifre = str(gelen.get("eposta_uygulama_sifresi", "")).replace(" ", "").strip()
+    if g_sifre:
+        if len(g_sifre) != 16:
+            hatalar.append("Gmail uygulama sifresi 16 harf olmali")
+        else:
+            ayar["eposta_uygulama_sifresi"] = g_sifre
+    a_token = str(gelen.get("apify_token", "")).strip()
+    if a_token:
+        ayar["apify_token"] = a_token
+    ayar["facebook_konum"] = re.sub(r".*marketplace/", "", str(ayar.get("facebook_konum", ""))).split("/")[0].split("?")[0].strip()
+    if ayar.get("facebook_ilan_sayisi", 30) < 1 or ayar.get("facebook_arama_dakika", 1440) < 0:
+        hatalar.append("Facebook ilan sayisi en az 1, arama dakikasi 0 ya da daha fazla olmali")
     if ayar.get("ai_saglayici") not in ("gemini", "claude"):
         hatalar.append("Yapay zeka saglayicisi gemini ya da claude olmali")
     # merkez zip degistiyse yerini bul (bolgeler, OfferUp ve eBay buna gore ayarlanir)
@@ -146,7 +164,9 @@ def disari_ver(ayar):
     d["api_key_var"] = bool(str(ayar.get("anthropic_api_key", "")).strip())
     d["gemini_key_var"] = bool(str(ayar.get("gemini_api_key", "")).strip())
     d["eposta_ayarli"] = bool(str(ayar.get("eposta_uygulama_sifresi", "")).strip())
+    d["eposta_adres_kayitli"] = str(ayar.get("eposta_adres", "")).strip()
     d["ebay_ayarli"] = bool(str(ayar.get("ebay_app_id", "")).strip())
+    d["apify_ayarli"] = bool(str(ayar.get("apify_token", "")).strip())
     import konum
     d["merkez_ad"] = ayar.get("merkez_ad", "")
     d["merkez_lat"], d["merkez_lon"] = ayar.get("merkez_lat"), ayar.get("merkez_lon")
@@ -230,8 +250,10 @@ def ilanlari_listele(sorgu):
         kosul.append("id LIKE 'cl-%'")
     elif kaynak == "offerup":
         kosul.append("id LIKE 'ou-%'")
+    elif kaynak == "facebook":
+        kosul.append("(id LIKE 'fb-%' OR kaynak LIKE 'Facebook%')")
     elif kaynak == "diger":
-        kosul.append("id NOT LIKE 'cl-%' AND id NOT LIKE 'ou-%'")
+        kosul.append("id NOT LIKE 'cl-%' AND id NOT LIKE 'ou-%' AND id NOT LIKE 'fb-%' AND kaynak NOT LIKE 'Facebook%'")
     try:
         gun = max(1, min(365, int(al("gun", "14"))))
     except ValueError:
@@ -513,7 +535,7 @@ SAYFA = r"""<!DOCTYPE html>
   <div class="araclar">
     <select id="f_durum"><option value="uygun">Uygun olanlar</option><option value="elenen">Elenenler</option><option value="hepsi">Hepsi</option><option value="yorumlanan">Puanladiklarim</option></select>
     <select id="f_sirala"><option value="yeni">En yeni</option><option value="puan">En yuksek puan</option><option value="fiyat">En ucuz</option><option value="fiyat_azalan">En pahali</option><option value="mil">En az mil</option><option value="yil">En yeni model</option><option value="kar">En karli</option></select>
-    <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="diger">Ihale ve diger</option></select>
+    <select id="f_kaynak"><option value="">Butun kaynaklar</option><option value="craigslist">Craigslist</option><option value="offerup">OfferUp</option><option value="facebook">Facebook</option><option value="diger">Ihale ve diger</option></select>
     <select id="f_gun"><option value="3">Son 3 gun</option><option value="7">Son 7 gun</option><option value="14" selected>Son 14 gun</option><option value="60">Son 60 gun</option></select>
   </div>
   <input type="search" id="f_q" placeholder="Baslikta ara (ornek: civic)" style="margin-top:8px">
@@ -580,7 +602,22 @@ SAYFA = r"""<!DOCTYPE html>
   <label class="satir"><span class="metin"><b>Uncle Henry's</b><small>Su an ilanlari okuyamiyor</small></span><span class="anahtar"><input type="checkbox" id="unclehenrys_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>Devlet ihaleleri</b><small>Public Surplus, Municibid</small></span><span class="anahtar"><input type="checkbox" id="ihale_aktif"><i></i></span></label>
   <label class="satir"><span class="metin"><b>Kredi birligi ilanlari</b><small>Coast CCU</small></span><span class="anahtar"><input type="checkbox" id="kredibirligi_aktif"><i></i></span></label>
+  <label class="satir"><span class="metin"><b>Facebook Marketplace (Apify)</b><small id="facebook_not">Apify'daki actor'unun son sonuclari</small></span><span class="anahtar"><input type="checkbox" id="facebook_aktif"><i></i></span></label>
+  <div class="izgara blok">
+    <div><label class="baslik" for="apify_token">Apify API token</label><input type="password" id="apify_token" autocomplete="off"></div>
+    <div><label class="baslik" for="apify_actor">Apify actor id</label><input type="text" id="apify_actor" autocomplete="off"></div>
+    <div><label class="baslik" for="facebook_arama_dakika">Facebook aramasi (dakikada bir)</label><input type="number" inputmode="numeric" id="facebook_arama_dakika" min="0"></div>
+    <div><label class="baslik" for="facebook_ilan_sayisi">Her aramada en fazla ilan</label><input type="number" inputmode="numeric" id="facebook_ilan_sayisi" min="1"></div>
+    <div><label class="baslik" for="facebook_konum">Facebook konum (sehir numarasi)</label><input type="text" id="facebook_konum" autocomplete="off"></div>
+  </div>
+  <label class="satir"><span class="metin"><b>Facebook ilan aciklamasini da cek</b><small>Puanlama daha iyi olur, Apify ilan basina iki kat ucret alir</small></span><span class="anahtar"><input type="checkbox" id="facebook_detay"><i></i></span></label>
+  <p class="not">Token: Apify &gt; Settings &gt; API &amp; Integrations. Ucretsiz Apify (ayda 5 dolar) icin varsayilan: gunde 1 arama (1440 dk), 25 ilan, aciklama kapali. Bot, Facebook aramasini yukaridaki fiyat, yil, mil ve yaricap ayarlarinla Apify'da kendisi baslatir (0 dakika yazarsan baslatmaz). Konum: Facebook Marketplace'te konumu Portland ME yap, adres cubugundaki marketplace/ sonrasindaki numarayi yapistir.</p>
   <label class="satir"><span class="metin"><b>E-posta uyarilari</b><small id="eposta_not">Facebook, cars.com, AutoTempest</small></span><span class="anahtar"><input type="checkbox" id="eposta_aktif"><i></i></span></label>
+  <div class="izgara blok">
+    <div><label class="baslik" for="eposta_adres">Gmail adresi</label><input type="email" id="eposta_adres" autocomplete="off"></div>
+    <div><label class="baslik" for="eposta_uygulama_sifresi">Gmail uygulama sifresi</label><input type="password" id="eposta_uygulama_sifresi" autocomplete="off"></div>
+  </div>
+  <p class="not">Uygulama sifresi: myaccount.google.com/apppasswords (once 2 adimli dogrulama acik olmali). Bot Gmail'i sadece okur, okundu isareti bile koymaz.</p>
   <label class="satir"><span class="metin"><b>eBay Motors</b><small id="ebay_not">Yakindan teslim</small></span><span class="anahtar"><input type="checkbox" id="ebay_aktif"><i></i></span></label>
 </section>
 
@@ -665,10 +702,10 @@ const KATALOG = {
   "Lincoln": ["Town Car","MKZ"]
 };
 const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mercedes"]};
-const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil"];
-const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","ai_aktif","otomatik_bolge"];
+const SAYI = ["min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil","facebook_arama_dakika","facebook_ilan_sayisi"];
+const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","facebook_aktif","facebook_detay","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
-const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar"];
+const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar","apify_actor","facebook_konum"];
 let saglayici = "gemini";
 const $ = id => document.getElementById(id);
 const kucuk = s => s.toLowerCase();
@@ -767,6 +804,9 @@ function topla() {
   g.craigslist_bolgeleri = bolgeSecim;
   g.anthropic_api_key = $("anthropic_api_key").value;
   g.gemini_api_key = $("gemini_api_key").value;
+  g.apify_token = $("apify_token").value;
+  g.eposta_adres = $("eposta_adres").value;
+  g.eposta_uygulama_sifresi = $("eposta_uygulama_sifresi").value;
   g.ai_saglayici = saglayici;
   return g;
 }
@@ -795,7 +835,11 @@ async function yukle() {
   yer.className = "yer" + (a.merkez_ad ? "" : " bos");
   bolgeCiz();
   $("bolge_kutu").hidden = !!merkez; $("tek_arama_not").hidden = !merkez;
-  $("anthropic_api_key").value = ""; $("gemini_api_key").value = "";
+  $("anthropic_api_key").value = ""; $("gemini_api_key").value = ""; $("apify_token").value = ""; $("eposta_uygulama_sifresi").value = "";
+  $("eposta_adres").value = a.eposta_adres_kayitli || "";
+  $("eposta_uygulama_sifresi").placeholder = a.eposta_ayarli ? "Kayitli (degistirmek icin yenisini yapistir)" : "16 harf";
+  $("apify_token").placeholder = a.apify_ayarli ? "Kayitli (degistirmek icin yenisini yapistir)" : "apify_api_...";
+  if (!a.apify_ayarli) $("facebook_not").textContent = "Apify token girilmemis (ya da facebook_json klasorune JSON koy)";
   $("anthropic_api_key").placeholder = a.api_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "sk-ant-...";
   $("gemini_api_key").placeholder = a.gemini_key_var ? "Kayitli (degistirmek icin yenisini yapistir)" : "AIza...";
   saglayici = a.ai_saglayici || "gemini";

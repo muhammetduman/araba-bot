@@ -111,13 +111,15 @@ def ilanlari_cikar(html, kaynak):
         mil = MIL.search(yazi)
         fotolar = [img["src"] for img in kutu.find_all("img", src=True)
                    if img["src"].startswith("https://") and not img["src"].endswith(".gif")]
+        # Facebook ilani Apify'dan da gelebilir: ayni id ile kaydet ki ayni ilan iki kez gelmesin
         ilanlar[kimlik] = {
-            "id": "em-" + kimlik,
+            "id": kimlik if kimlik.startswith("fb-") else "em-" + kimlik,
             "kaynak": kaynak,
             "baslik": baslik,
             "fiyat": int(fiyat.group(1).replace(",", "")) if fiyat else None,
             "konum": "",
-            "link": a["href"],
+            "link": (f"https://www.facebook.com/marketplace/item/{kimlik[3:]}" if kimlik.startswith("fb-")
+                     else a["href"]),
             "mil": _sayi(mil.group(1)) if mil else None,
             "aciklama": yazi,
             "ozellikler": "",

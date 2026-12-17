@@ -8,3 +8,5 @@ __pycache__/
 .venv/
 panel_oturumlar.json
 *.tmp
+facebook_json/
+sehir_konum.json
