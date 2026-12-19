@@ -198,6 +198,14 @@ def ilana_cevir(o):
         "satici": satici.get("name") or "",
         "_sehir": (yer.get("city"), yer.get("state")),
     }
+    # Kanada ilani: ulke ya da para birimi ABD degilse (bot.degerlendir eler)
+    ulke = yer.get("country") or yer.get("country_code") or (o.get("location") or {}).get("country")
+    para = str((o.get("listing_price") or {}).get("currency") or "").upper()
+    ilan["konum_tam"] = ((yer.get("city_page") or {}).get("display_name") or "")   # "Sherbrooke, Quebec"
+    if ulke:
+        ilan["ulke"] = ulke
+    elif para and para != "USD":
+        ilan["ulke"] = f"para birimi {para}"
     if satici.get("id"):
         ilan["telefon"] = f"fb-satici-{satici['id']}"   # ayni satici cok ilan -> curbstoner kontrolu
     if any("dealership" in a.lower() for a in alt):

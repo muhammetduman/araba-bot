@@ -22,6 +22,7 @@ import requests
 from bs4 import BeautifulSoup
 
 import ai_degerlendir
+import konum
 import kural_puan
 import piyasa
 import sorunlar
@@ -56,7 +57,6 @@ def ayarlari_oku():
         # filtreler sunucudan gelir (Telegram komutlari burada da gecerli olsun)
         import ayar_paylas
         ayar = ayar_paylas.sunucudan_al(ayar, log)
-    import konum
     ayar = konum.uygula(ayar)   # merkez zip + yaricap -> bolgeler, OfferUp sehri, eBay
     if PC_OFFERUP:
         # ev bilgisayarinda sadece OfferUp'a bakar; gerisini sunucu yapiyor
@@ -128,7 +128,8 @@ def veritabani_ac():
     sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
     for sutun, tip in (("aciklama", "TEXT"), ("puan", "INTEGER"), ("mil", "INTEGER"), ("yil", "INTEGER"),
                        ("foto", "TEXT"), ("ozet", "TEXT"), ("degerlendirme", "TEXT"), ("yorum", "TEXT"),
-                       ("piyasa", "INTEGER"), ("kar", "INTEGER"), ("teklif", "INTEGER")):
+                       ("piyasa", "INTEGER"), ("kar", "INTEGER"), ("teklif", "INTEGER"),
+                       ("telegram", "TEXT")):   # telegram: panelden Telegram'a gonderildigi zaman
         if sutun not in sutunlar:   # eski veritabanina yeni sutun ekle
             db.execute(f"ALTER TABLE ilanlar ADD COLUMN {sutun} {tip}")
     db.execute("CREATE TABLE IF NOT EXISTS meta (anahtar TEXT PRIMARY KEY, deger TEXT)")
@@ -477,6 +478,9 @@ def degerlendir(ilan, ayar, db):
     """(gonder_mi, elenme_sebebi, artilar, uyarilar) dondurur."""
     metin = " ".join([ilan["baslik"], ilan.get("aciklama", ""), ilan.get("ozellikler", "")]).lower()
 
+    kanada = konum.kanada_mi(ilan)
+    if kanada:
+        return False, f"Kanada ilani, sadece ABD ({kanada})", [], []
     if ilan["fiyat"] is None and not ilan.get("fiyat_yok_olabilir"):
         return False, "fiyat yok", [], []
     if ilan["fiyat"] is not None and not (ayar["min_fiyat"] <= ilan["fiyat"] <= ayar["max_fiyat"]):
@@ -541,6 +545,11 @@ def degerlendir(ilan, ayar, db):
 
 
 # ---------------------------------------------------------------- telegram
+
+def ilan_telegrama_gitsin_mi(ayar):
+    """Uygun ilanlar kendiliginden Telegram'a gitsin mi? Varsayilan: hayir, sadece panelden 'Telegram'a gonder'."""
+    return bool(ayar.get("telegram_ilan_gonder", False))
+
 
 def telegram_gonder(ayar, mesaj):
     token = ayar.get("telegram_token", "")
@@ -658,9 +667,24 @@ def durum_raporu(ayar, db):
         return
     toplam = db.execute("SELECT COUNT(*) FROM ilanlar").fetchone()[0]
     telegram_gonder(ayar, f"🟢 {'OfferUp (PC) botu' if PC_OFFERUP else 'Bot'} calisiyor. Son {saat} saatte {TUR_SAYACI['tur']} tur, "
-                          f"{TUR_SAYACI['yeni']} yeni ilan, {TUR_SAYACI['gonderilen']} gonderildi, "
+                          f"{TUR_SAYACI['yeni']} yeni ilan, {TUR_SAYACI['gonderilen']} uygun (panelde), "
                           f"{TUR_SAYACI['hata']} hata. Veritabaninda {toplam} ilan var.")
     TUR_SAYACI.update(tur=0, yeni=0, gonderilen=0, hata=0, son_rapor=simdi)
+
+
+def kanada_ilanlarini_ele(db):
+    """Daha once uygun sayilmis Kanada ilanlarini panelde 'Elenenler'e tasir (her turda, ucuz)."""
+    degisen = 0
+    for id_, konum_yazi, link in db.execute(
+            "SELECT id, konum, link FROM ilanlar WHERE gonderildi=1").fetchall():
+        kanada = konum.kanada_mi({"konum": konum_yazi, "link": link})
+        if kanada:
+            db.execute("UPDATE ilanlar SET gonderildi=0, elenme_sebebi=? WHERE id=?",
+                       (f"Kanada ilani, sadece ABD ({kanada})", id_))
+            degisen += 1
+    if degisen:
+        db.commit()
+        log(f"{degisen} Kanada ilani uygunlardan cikarildi")
 
 
 def kar_kuralini_uygula(ayar, db):
@@ -707,10 +731,10 @@ def ai_eksiklerini_tamamla(ayar, db, en_fazla=6):
         "AND COALESCE(degerlendirme,'') NOT LIKE 'elle%' "
         "AND son_gorulme >= ? ORDER BY gonderildi DESC, son_gorulme DESC LIMIT ?",
         ((datetime.now() - timedelta(days=14)).isoformat(timespec="seconds"), en_fazla)).fetchall()
-    for (id_, kaynak, baslik, fiyat, konum, link, mil, foto, aciklama, yorum, gonderildi, sebep_eski) in satirlar:
+    for (id_, kaynak, baslik, fiyat, konum_yazi, link, mil, foto, aciklama, yorum, gonderildi, sebep_eski) in satirlar:
         aciklama = (aciklama or "").split(" || ")[0].strip()
         uyarilar = [x.lstrip("⚠️ ").strip() for x in (yorum or "").splitlines() if x.startswith("⚠️")]
-        ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum, "link": link,
+        ilan = {"id": id_, "kaynak": kaynak, "baslik": baslik, "fiyat": fiyat, "konum": konum_yazi, "link": link,
                 "mil": mil, "aciklama": aciklama, "fotolar": [foto] if foto else [],
                 "aciklama_erisilemez": not aciklama and id_.startswith(("ou-", "fb-"))}
         kp, arti, eksi = kural_puan.puanla(ilan, uyarilar, ayar)
@@ -757,7 +781,7 @@ def bir_tur(ayar, db, ilk_tur):
         log("BASTAN TARAMA: bulunan butun ilanlar yeni kurallara gore yeniden degerlendirilecek (Telegram'a tek tek gonderilmez)")
         telegram_gonder(ayar, ("🔄 OfferUp (ev bilgisayari): " if PC_OFFERUP else "🔄 ") +
                         "Bastan tarama basladi. Bulunan butun ilanlar yeni kurallara gore yeniden degerlendiriliyor. "
-                        "Bitince ozet gonderecegim, hepsi panelde 'Ilanlar' sekmesinde olacak.")
+                        "Bitince kisa ozet gonderecegim, ilanlar panelde 'Ilanlar' sekmesinde olacak.")
     for ad, onek, ara, detay in kaynaklar(ayar, db):
         try:
             ilanlar = ara()
@@ -858,13 +882,17 @@ def bir_tur(ayar, db, ilk_tur):
             ilan_kaydet(db, ilan, gonder, sebep)
             if gonder and yeniden:
                 uygunlar.append(ilan)   # bastan taramada tek tek gonderme, sonda ozet
-            elif gonder:
+            elif gonder and ilan_telegrama_gitsin_mi(ayar):
                 telegram_gonder(ayar, mesaj_hazirla(ilan, artilar, uyarilar))
+                gonderilen += 1
+                kaynak_gonderilen += 1
+            elif gonder:
+                log(f"  uygun (panelde): {ilan['baslik'][:50]}")
                 gonderilen += 1
                 kaynak_gonderilen += 1
             else:
                 log(f"  elendi: {ilan['baslik'][:50]} -> {sebep}")
-        if kaynak_atlanan:
+        if kaynak_atlanan and ilan_telegrama_gitsin_mi(ayar):
             telegram_gonder(ayar, f"ℹ️ {ad}: bu turda cok fazla yeni ilan vardi, {TUR_GONDERIM_SINIRI} tanesini "
                                   f"gonderdim, {kaynak_atlanan} tanesini atladim (genelde filtre degisince olur).")
         db.commit()
@@ -876,7 +904,7 @@ def bir_tur(ayar, db, ilk_tur):
         uygunlar.sort(key=lambda i: (-_puan(i), i.get("fiyat") or 0))
         satirlar = [f"✅ {'OfferUp (ev bilgisayari) ' if PC_OFFERUP else ''}bastan tarama bitti: "
                     f"{bakilan} ilana bakildi, {len(uygunlar)} tanesi yeni kurallara uyuyor."]
-        if uygunlar:
+        if uygunlar and ilan_telegrama_gitsin_mi(ayar):
             satirlar.append("\nEn iyileri:")
             for i in uygunlar[:8]:
                 satirlar.append(f"• {_puan(i)}/10 · {i['baslik'][:45]} · "
@@ -885,7 +913,7 @@ def bir_tur(ayar, db, ilk_tur):
                                 + f"\n  {i['link']}")
         satirlar.append("\nHepsini siralayip gormek icin panelde 'Ilanlar' sekmesine bak (/panel).")
         telegram_gonder(ayar, "\n".join(satirlar))
-    log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi gonderildi" + (f", bastan taramada {bakilan} ilan" if yeniden else ""))
+    log(f"Tur bitti: {yeni} yeni ilan, {gonderilen} tanesi uygun" + (f", bastan taramada {bakilan} ilan" if yeniden else ""))
     TUR_SAYACI["tur"] += 1
     TUR_SAYACI["son_tur"] = datetime.now()
     TUR_SAYACI["yeni"] += yeni
@@ -936,7 +964,7 @@ def main():
         def durum():
             son = TUR_SAYACI.get("son_tur")
             return (f"🟢 Bot calisiyor. Son tur: {son:%H:%M}" if son else "🟢 Bot calisiyor, ilk tur suruyor.") + \
-                   f"\nSon rapordan beri {TUR_SAYACI['tur']} tur, {TUR_SAYACI['gonderilen']} ilan gonderildi."
+                   f"\nSon rapordan beri {TUR_SAYACI['tur']} tur, {TUR_SAYACI['gonderilen']} uygun ilan (panelde)."
         telegram_komut.dinlemeye_basla(log, durum)
         if ayar.get("ayar_paylas", True):
             import ayar_paylas
@@ -958,6 +986,7 @@ def main():
             TUR_SAYACI["hata"] += 1
         durum_raporu(ayar, db)
         try:
+            kanada_ilanlarini_ele(db)
             kar_kuralini_uygula(ayar, db)
             ai_eksiklerini_tamamla(ayar, db)
         except Exception as e:
