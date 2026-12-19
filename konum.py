@@ -4,6 +4,7 @@ Merkez zip kodu + yaricap: hangi Craigslist bolgelerine bakilacagini ve
 OfferUp / eBay aramalarinin merkezini buradan hesaplar.
 """
 import math
+import re
 
 import requests
 
@@ -76,3 +77,43 @@ def uygula(ayar):
     ayar["ebay_posta_kodu"] = ayar["merkez_zip"]
     ayar["ebay_yaricap_mil"] = yaricap
     return ayar
+
+
+# ---------------------------------------------------------------- sadece ABD
+
+# Kanada'daki Craigslist siteleri (200 mil yaricap Quebec / New Brunswick'e tasabiliyor)
+KANADA_CRAIGSLIST = {
+    "montreal", "sherbrooke", "quebec", "troisrivieres", "saguenay", "ottawa", "cornwall", "kingston",
+    "belleville", "peterborough", "toronto", "hamilton", "niagara", "barrie", "newbrunswick", "halifax",
+    "pei", "newfoundland", "sudbury", "thunderbay", "soo", "londonon", "windsor", "kitchener", "guelph",
+    "brantford", "chatham", "sarnia", "owensound", "territories", "winnipeg", "regina", "saskatoon",
+    "calgary", "edmonton", "vancouver", "victoria", "kelowna", "kamloops", "nanaimo", "abbotsford",
+    "princegeorge", "cariboo", "comoxvalley", "cranbrook", "skeena", "sunshine", "whistler", "yellowknife",
+    "whitehorse", "lethbridge", "medicinehat", "reddeer", "ftmcmurray", "peace", "kootenays", "moosejaw",
+    "brandon", "princealbert",
+}
+# "Sherbrooke, QC", "Moncton, NB", "Saint John, New Brunswick" (eyalet virgulden sonra gelir)
+KANADA_EYALET = re.compile(
+    r",\s*(QC|NB|NS|PE|PEI|NL|ON|MB|SK|AB|BC|YT|NT|NU|quebec|qu[eé]bec|new brunswick|nouveau-brunswick|"
+    r"nova scotia|ontario|prince edward island|newfoundland(?: and labrador)?|manitoba|saskatchewan|alberta|"
+    r"british columbia)\.?\s*(?:,|$)", re.I)
+# sinira yakin, ABD'de ayni adli yeri olmayan sehirler (Craigslist konumu genelde eyaletsiz yazilir)
+KANADA_SEHIR = re.compile(
+    r"\b(canada|montr[eé]al|sherbrooke|fredericton|moncton|edmundston|grand-sault|lac-m[eé]gantic|magog|"
+    r"coaticook|drummondville|trois-rivi[eè]res|gatineau|charlottetown|miramichi|rivi[eè]re-du-loup|"
+    r"thetford mines|victoriaville|saint-hyacinthe|saint-jean-sur-richelieu|cowansville|stanstead|"
+    r"saint-georges|quebec city|qu[eé]bec city|ville de qu[eé]bec)\b", re.I)
+
+
+def kanada_mi(ilan):
+    """Ilan Kanada'daysa sebebini, ABD'deyse None dondurur. Butun kaynaklar icin ortak."""
+    if ilan.get("ulke") and str(ilan["ulke"]).upper() not in ("US", "USA", "UNITED STATES"):
+        return f"ulke {ilan['ulke']}"
+    m = re.match(r"https?://([a-z0-9-]+)\.craigslist\.(org|ca)/", str(ilan.get("link") or "").lower())
+    if m and (m.group(2) == "ca" or m.group(1) in KANADA_CRAIGSLIST):
+        return f"Craigslist {m.group(1)}"
+    konum_yazi = re.sub(r"\s*\((?:~?\d+ mil|mesafe bilinmiyor)\)\s*$", "", str(ilan.get("konum") or "")).strip()
+    for yazi in (konum_yazi, str(ilan.get("konum_tam") or "")):   # konum_tam: Facebook'un tam yer adi
+        if yazi and (KANADA_EYALET.search(yazi) or KANADA_SEHIR.search(yazi)):
+            return yazi
+    return None

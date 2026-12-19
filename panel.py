@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import webbrowser
+from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,7 +38,7 @@ CEREZ = "panel_oturum"
 # Panelin degistirebilecegi alanlar ve tipleri. Token, chat id ve sifreler burada YOK, bilerek.
 ALANLAR = {
     "min_fiyat": int, "max_fiyat": int, "min_yil": int, "max_mil": int,
-    "kontrol_araligi_dakika": int, "durum_raporu_saat": int,
+    "kontrol_araligi_dakika": int, "durum_raporu_saat": int, "telegram_ilan_gonder": bool,
     "sadece_sahibinden": bool, "sadece_temiz_title": bool, "dealer_fiyat_ele": bool,
     "craigslist_bolgeleri": list,
     "merkez_zip": str, "merkez_yaricap_mil": int, "otomatik_bolge": bool,
@@ -64,6 +65,7 @@ VARSAYILAN = {
     "ai_aktif": False, "ai_min_puan": 6, "kural_min_puan": 5, "hedef_net_kar": 1000, "tamir_tamponu": 300,
     "foto_kontrol_sayisi": 4, "claude_model": "claude-opus-5-5", "durum_raporu_saat": 6,
     "ai_saglayici": "gemini", "gemini_model": "gemini-3.6-flash", "sorun_pazarlik_yuzde": 15,
+    "telegram_ilan_gonder": False,   # ilanlar sadece panelden 'Telegram'a gonder' ile gider
 }
 
 _kilit = threading.Lock()
@@ -283,7 +285,7 @@ def ilanlari_listele(sorgu):
         sutunlar = {r[1] for r in db.execute("PRAGMA table_info(ilanlar)")}
         alanlar = [c for c in ("id", "kaynak", "baslik", "fiyat", "konum", "link", "ilk_gorulme", "son_gorulme",
                                "gonderildi", "elenme_sebebi", "puan", "mil", "yil", "foto", "ozet", "degerlendirme", "yorum",
-                               "piyasa", "kar", "teklif")
+                               "piyasa", "kar", "teklif", "telegram")
                    if c in sutunlar]
         sirala = SIRALAMA.get(al("sirala", "yeni"), SIRALAMA["yeni"])
         if "puan" not in sutunlar or ("kar" not in sutunlar and al("sirala") == "kar"):
@@ -294,6 +296,50 @@ def ilanlari_listele(sorgu):
     finally:
         db.close()
     return {"ilanlar": [dict(zip(alanlar, r)) for r in satirlar], "toplam": toplam}
+
+
+def telegrama_gonder(ilan_id):
+    """Paneldeki 'Telegram'a gonder' dugmesi: ilani veritabanindan alip Telegram'a yollar.
+    Token ve chat id config.json'dan okunur, tarayiciya hic gitmez."""
+    import sqlite3
+    import requests
+    ayar = oku()
+    token = str(ayar.get("telegram_token", "")).strip()
+    chat = str(ayar.get("telegram_chat_id", "")).strip()
+    if not token or "BURAYA" in token or not chat:
+        raise ValueError("Telegram ayarli degil (1_telegram_bagla.bat)")
+    if not VERITABANI.exists():
+        raise ValueError("Ilan bulunamadi")
+    db = sqlite3.connect(VERITABANI, timeout=10)
+    try:
+        r = db.execute("SELECT baslik, fiyat, konum, kaynak, link, yorum, aciklama, puan FROM ilanlar WHERE id=?",
+                       (ilan_id,)).fetchone()
+        if not r:
+            raise ValueError("Ilan bulunamadi")
+        baslik, fiyat, konum_yazi, kaynak, link, yorum, aciklama, puan = r
+        aciklama = (aciklama or "").split(" || ")[0].strip()
+        satirlar = [f"🚗 {baslik}" + (f"  ({puan}/10)" if puan is not None else ""),
+                    f"💵 {'$' + format(fiyat, ',') if fiyat is not None else 'fiyat yok'}   📍 {konum_yazi or '-'}   ({kaynak})"]
+        if yorum:
+            satirlar.append(yorum)
+        if aciklama:
+            satirlar.append("\n" + aciklama[:500] + ("..." if len(aciklama) > 500 else ""))
+        satirlar.append("\n" + link)
+        mesaj = "\n".join(satirlar)[:4000]   # Telegram siniri 4096
+        try:
+            c = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              data={"chat_id": chat, "text": mesaj}, timeout=30)
+        except requests.RequestException:
+            raise ValueError("Telegram'a ulasilamadi, tekrar dene")
+        if not c.ok:
+            raise ValueError(f"Telegram hatasi ({c.status_code})")
+        simdi = datetime.now().isoformat(timespec="seconds")
+        if "telegram" in {x[1] for x in db.execute("PRAGMA table_info(ilanlar)")}:
+            db.execute("UPDATE ilanlar SET telegram=? WHERE id=?", (simdi, ilan_id))
+            db.commit()
+        return simdi
+    finally:
+        db.close()
 
 
 class Okunamadi(ValueError):
@@ -647,6 +693,7 @@ SAYFA = r"""<!DOCTYPE html>
     <div><label class="baslik" for="durum_raporu_saat">"Calisiyorum" mesaji (saat)</label><input type="number" inputmode="numeric" id="durum_raporu_saat" min="0"></div>
   </div>
   <p class="not">0 saat yazarsan "calisiyorum" mesaji gelmez.</p>
+  <label class="satir"><span class="metin"><b>Uygun ilanlar Telegram'a kendiliginden gelsin</b><small>Kapaliyken ilanlar sadece panelde durur. Istedigini 'Ilanlar' sekmesinde "Telegram'a gonder" ile yollarsin.</small></span><span class="anahtar"><input type="checkbox" id="telegram_ilan_gonder"><i></i></span></label>
 </section>
 
 <section class="kart genis">
@@ -729,7 +776,7 @@ const KATALOG = {
 };
 const TAKMA = {"chevrolet":["chevy"], "volkswagen":["vw"], "mercedes-benz":["mercedes"]};
 const SAYI = ["sorun_pazarlik_yuzde","min_fiyat","max_fiyat","min_yil","max_mil","kontrol_araligi_dakika","foto_kontrol_sayisi","durum_raporu_saat","ai_min_puan","hedef_net_kar","tamir_tamponu","kural_min_puan","merkez_yaricap_mil","facebook_arama_dakika","facebook_ilan_sayisi"];
-const TIK = ["sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","facebook_aktif","facebook_detay","ai_aktif","otomatik_bolge"];
+const TIK = ["telegram_ilan_gonder","sadece_sahibinden","sadece_temiz_title","dealer_fiyat_ele","craigslist_aktif","offerup_aktif","unclehenrys_aktif","ihale_aktif","kredibirligi_aktif","eposta_aktif","ebay_aktif","facebook_aktif","facebook_detay","ai_aktif","otomatik_bolge"];
 const LISTE = ["elenecek_kelimeler","sari_bayrak_kelimeler","artı_kelimeler","curbstoner_kelimeler"];
 const YAZI = ["claude_model","gemini_model","merkez_zip","ai_ek_kurallar","apify_actor","facebook_konum"];
 let saglayici = "gemini";
@@ -968,6 +1015,11 @@ async function ilanlariGetir(bastan) {
       pb.textContent = i.yorum ? "Tekrar puanla" : "Puanla";
       pb.onclick = () => puanlaAc(el, i, pb);
       el.querySelector(".govde").appendChild(pb);
+      const tb = document.createElement("button"); tb.type = "button"; tb.className = "ikincil puanla-bag";
+      tb.style.marginLeft = "6px";
+      tb.textContent = i.telegram ? "✓ Telegram'a gitti (tekrar)" : "📲 Telegram'a gonder";
+      tb.onclick = () => telegramaGonder(i, tb);
+      pb.after(tb);
       const y = el.querySelector(".yorum"); if (y) y.onclick = () => y.classList.toggle("acik");
       const img = el.querySelector("img"); if (img) img.onerror = () => { img.outerHTML = '<div class="resimsiz">🚗</div>'; };
       liste.appendChild(el);
@@ -975,6 +1027,17 @@ async function ilanlariGetir(bastan) {
     ilanSayfa++;
     $("daha").hidden = ilanSayfa * 60 >= d.toplam;
   } finally { ilanYukleniyor = false; }
+}
+async function telegramaGonder(i, tb) {
+  tb.disabled = true; tb.textContent = "Gonderiliyor...";
+  try {
+    const c = await fetch("telegram", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: i.id})});
+    if (c.status === 401) throw new Error("Oturum bitmis, Telegram'a /panel yaz");
+    const r = await c.json();
+    if (!r.ok) throw new Error(r.hata || "Gonderilemedi");
+    i.telegram = r.zaman; tb.textContent = "✓ Telegram'a gitti (tekrar)";
+  } catch (e) { tb.textContent = "📲 Telegram'a gonder"; alert(e.message || "Baglanti hatasi"); }
+  finally { tb.disabled = false; }
 }
 function puanlaGoster(el, i, pb, r) {
   i.puan = r.puan; i.yorum = r.yorum;
@@ -1160,6 +1223,14 @@ class Isleyici(BaseHTTPRequestHandler):
                                                      "hata": f"Puanlanamadi ({type(e).__name__}). Aciklamayi yapistirip tekrar dene."},
                                                     ensure_ascii=False))
             return self._gonder(200, json.dumps({"ok": True, "puan": puan, "yorum": yorum}, ensure_ascii=False))
+        if yol == "/telegram":
+            try:
+                uzunluk = int(self.headers.get("Content-Length", 0))
+                gelen = json.loads(self.rfile.read(min(uzunluk, 10_000)) or b"{}")
+                zaman = telegrama_gonder(str(gelen.get("id", "")))
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._gonder(200, json.dumps({"ok": False, "hata": str(e)}, ensure_ascii=False))
+            return self._gonder(200, json.dumps({"ok": True, "zaman": zaman}))
         if yol == "/yeniden":
             yeniden_tarama_iste()
             return self._gonder(200, json.dumps({"ok": True}))
