@@ -162,9 +162,9 @@ def komutu_isle(metin, durum_fn):
             if not link:
                 return ("Panel henuz kurulmamis. Sunucuda bir kez su komutu calistir:\n"
                         "cd ~/araba-bot && git pull && bash panel_kurulum.sh")
-            return ("🔑 Ayar paneline giris linkin (10 dakika gecerli, tek kullanimlik):\n" + link +
-                    "\n\nHangi cihazda acarsan o cihazda 30 gun girisli kalir. Linki kimseyle paylasma."
-                    "\nButun cihazlardan cikmak icin: /panel kapat")
+            return ("🔑 Ayar paneline kalici giris linkin:\n" + link +
+                    "\n\nBu linke istedigin zaman dokun, panel acilir (tarayiciyi kapatsan da). Linki kimseyle paylasma."
+                    "\nLinki iptal etmek ve butun cihazlardan cikmak icin: /panel kapat")
         if komut == "/puan" and arg:
             link, aciklama = arg[0], " ".join(metin.strip().split(None, 2)[2:])
             if not link.startswith("http"):

@@ -2,8 +2,9 @@
 """
 Ayar paneli: filtreleri tarayicidan (bilgisayar ya da telefon) degistirmek icin.
 
-Sunucuda: bot calisirken panel de calisir. Telegram'a /panel yazinca bot sana tek kullanimlik
-bir giris linki gonderir. Linke dokununca panel acilir ve o cihazda 30 gun girisli kalir.
+Sunucuda: bot calisirken panel de calisir. Telegram'a /panel yazinca bot sana kalici bir giris
+linki gonderir. Linke ne zaman dokunursan dokun panel acilir (tarayiciyi kapatsan da). Linkler
+sadece Telegram'a "/panel kapat" yazinca iptal olur.
 Panel internete sadece HTTPS ile (Caddy uzerinden) acilir, kendisi sadece sunucunun icinden dinler.
 
 Bilgisayarda: 5_ayarlar_paneli.bat sunucudaki paneli tarayicida acar.
@@ -29,10 +30,11 @@ from urllib.parse import parse_qs, urlparse
 KLASOR = Path(__file__).resolve().parent
 AYAR_DOSYASI = KLASOR / "config.json"
 OTURUM_DOSYASI = KLASOR / "panel_oturumlar.json"
+LINK_DOSYASI = KLASOR / "panel_linkler.json"   # kalici giris linkleri (sha256 ozetleri)
 PORT = 8765
 
-GIRIS_LINKI_OMRU = 10 * 60          # Telegram'daki link 10 dakika gecerli, tek kullanimlik
-OTURUM_OMRU = 30 * 24 * 3600        # girdikten sonra o cihazda 30 gun acik kalir
+# Telegram'daki link kalicidir: "/panel kapat" yazilana kadar istenen kadar kullanilir.
+OTURUM_OMRU = 400 * 24 * 3600       # girdikten sonra o cihazda cerez ~1 yil kalir (tarayici siniri 400 gun)
 CEREZ = "panel_oturum"
 
 # Panelin degistirebilecegi alanlar ve tipleri. Token, chat id ve sifreler burada YOK, bilerek.
@@ -187,9 +189,6 @@ def disari_ver(ayar):
 
 # ---------------------------------------------------------------- giris (sadece sunucuda)
 
-_giris_linkleri = {}   # sha256(token) -> son gecerlilik zamani (bellekte, tek kullanimlik)
-
-
 def _ozet_al(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
@@ -209,6 +208,23 @@ def _oturumlari_yaz(d):
     gecici.replace(OTURUM_DOSYASI)
 
 
+def _linkler():
+    try:
+        return json.loads(LINK_DOSYASI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _linkleri_yaz(d):
+    gecici = LINK_DOSYASI.with_suffix(".tmp")
+    gecici.write_text(json.dumps(d), encoding="utf-8")
+    gecici.replace(LINK_DOSYASI)
+
+
+def _link_gecerli(token):
+    return bool(token) and _ozet_al(token) in _linkler()
+
+
 def panel_adresi(ayar):
     adres = str(ayar.get("panel_adres", "")).strip().rstrip("/")
     if adres:
@@ -218,15 +234,15 @@ def panel_adresi(ayar):
 
 
 def giris_linki_uret(ayar):
-    """Telegram /panel komutu icin tek kullanimlik giris linki. Panel kurulu degilse None."""
+    """Telegram /panel komutu icin kalici giris linki. Panel kurulu degilse None."""
     adres = str(ayar.get("panel_adres", "")).strip().rstrip("/")
     if not adres:
         return None
     token = secrets.token_urlsafe(32)
-    simdi = time.time()
-    for k in [k for k, v in _giris_linkleri.items() if v < simdi]:
-        del _giris_linkleri[k]
-    _giris_linkleri[_ozet_al(token)] = simdi + GIRIS_LINKI_OMRU
+    with _kilit:
+        d = _linkler()
+        d[_ozet_al(token)] = time.time()   # olusturma zamani, sadece bilgi icin
+        _linkleri_yaz(d)
     return f"{adres}/giris?t={token}"
 
 
@@ -471,7 +487,9 @@ def yeniden_tarama_iste():
 
 
 def tum_oturumlari_kapat():
-    _oturumlari_yaz({})
+    with _kilit:
+        _oturumlari_yaz({})
+        _linkleri_yaz({})
 
 
 SAYFA = r"""<!DOCTYPE html>
@@ -1143,16 +1161,13 @@ class Isleyici(BaseHTTPRequestHandler):
             d["_tara"] = telegram_komut.TARA_SAYACI[0]
             return self._gonder(200, json.dumps(d, ensure_ascii=False))
         if yol.path == "/giris":
-            # link onizleme botlari linki acinca token harcanmasin diye giris bir dugmeyle (POST) yapilir
+            # link kalici: her dokunusta dogrudan girer (onizleme botlarinin acmasi linki harcamaz)
             token = parse_qs(yol.query).get("t", [""])[0]
             if not self.uzak:
                 return self._gonder(302, "", basliklar=[("Location", "/")])
             if not token:
                 return self._giris_sayfasi(200, "Girmek icin Telegram'da bota <b>/panel</b> yaz ve gelen linke dokun.")
-            guvenli = "".join(ch for ch in token if ch.isalnum() or ch in "-_")
-            return self._giris_sayfasi(200, f'''<form method="post" action="/giris">
-                <input type="hidden" name="t" value="{guvenli}">
-                <button style="font:600 17px system-ui;padding:12px 28px;border:0;border-radius:8px;background:#1f6feb;color:#fff">Panele gir</button></form>''')
+            return self._giris(token)
         if not self._oturum_gecerli():
             if yol.path in ("/ayarlar", "/ilanlar.json"):
                 return self._gonder(401, "{}")
@@ -1171,17 +1186,16 @@ class Isleyici(BaseHTTPRequestHandler):
     def _giris(self, token):
         if not self.uzak:
             return self._gonder(302, "", basliklar=[("Location", "/")])
-        bitis = _giris_linkleri.pop(_ozet_al(token), None) if token else None
-        if not bitis or bitis < time.time():
+        if not _link_gecerli(token):
             return self._giris_sayfasi(
-                403, "Bu link gecersiz ya da suresi dolmus (linkler 10 dakika gecerli ve tek kullanimlik). "
+                403, "Bu link iptal edilmis (/panel kapat yazilmis olabilir). "
                      "Telegram'da bota <b>/panel</b> yazip yenisini al.")
         oturum = secrets.token_urlsafe(32)
         with _kilit:
             d = _oturumlar()
             d[_ozet_al(oturum)] = time.time() + OTURUM_OMRU
             _oturumlari_yaz(d)
-        cerez = f"{CEREZ}={oturum}; Path=/; Max-Age={OTURUM_OMRU}; HttpOnly; Secure; SameSite=Strict"
+        cerez = f"{CEREZ}={oturum}; Path=/; Max-Age={OTURUM_OMRU}; HttpOnly; Secure; SameSite=Lax"
         # linkteki token adres cubugunda kalmasin diye ana sayfaya yonlendir
         self._gonder(302, "", basliklar=[("Set-Cookie", cerez), ("Location", "/")])
 
